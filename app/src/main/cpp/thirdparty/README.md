@@ -92,6 +92,8 @@ PC 上跑 `mono_inertial_euroc` 做对照（M7 的验收项）用的还是上游
 
 | 34 | `orb_slam3/include/{System,LocalMapping}.h` + `src/System.cc`、`src/LocalMapping.cc` | 存图改为先写同目录 `.osa.tmp`、检查流状态后 `rename` 原子替换并返回 `bool`；`SaveAtlasTo` 改用 `RequestStop` + 轮询 `isStopped`（5 s 超时则 `CancelStop` 放弃本次），`Release` 由作用域守卫执行；`LocalMapping` 新增 `CancelStop()`（不清关键帧队列） | ⚠️ **上游写盘不原子，且原等待写错**：`SaveAtlas` 先删旧 `.osa` 再写，失败即丢原图且不报错；`SaveAtlasTo` 由保存线程调 `Stop()` 会自己把 `mbStopped` 置真，根本没等建图线程就序列化。见 issue #1 / `docs/changes/2026-12-30-atomic-map-save.md` |
 
+| 35 | `orb_slam3/src/Tracking.cc`（`UpdateLastFrame` / `Track`） | `UpdateLastFrame()` 先判 `mLastFrame.mpReferenceKF` 非空、`mlRelativeFramePoses` 为空时跳过 `SetPose`；`Track()` 里无位姿的兜底分支加 `!mlRelativeFramePoses.empty()` | ⚠️ **我们自己的用法触发的崩溃**：`start()` 用 `ClearFrameTrajectory()` 清空四张轨迹表让每趟独立，但同页重新开始时 `mState` 仍是 `OK`、`mLastFrame` 还在上一趟，第一帧进 `UpdateLastFrame()` 对空 list 取 `back()`（UB），垃圾位姿让 Sophus `SO3::normalize()` 断言失败 → SIGABRT。详见 `docs/changes/2026-12-30-restart-same-page-crash.md` |
+
 第 3、6、7 条是这次真编才暴露出来的 —— 光看代码不容易想到。
 
 ### 第 10 条说清楚

@@ -9,11 +9,15 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 
 ## 2026-12
 
+- [2026-12-30 同一页结束后再开始：首帧 UpdateLastFrame 崩（SIGABRT）](2026-12-30-restart-same-page-crash.md)
+  —— `start()` 里 `ClearFrameTrajectory()` 清空四张轨迹表，但 `mState`/`mLastFrame` 仍是
+  上一趟的，`UpdateLastFrame()` 对空 `mlRelativeFramePoses` 取 `back()` 得到垃圾位姿，
+  Sophus 断言失败。`Tracking.cc` 两处空表守卫。**已编译，真机验证通过**。
 - [2026-12-30 存图原子写 + 真正等建图线程停稳（issue #1）](2026-12-30-atomic-map-save.md)
   —— `SaveAtlas` 改为写同目录 `.tmp`、查流状态后 `rename`，失败保留原 `.osa` 并返回失败；
   `SaveAtlasTo` 不再由保存线程调 `Stop()`（那等于不等），改为 `RequestStop` + 轮询
   `isStopped`（5 s 超时 → `CancelStop` 放弃本次），并用作用域守卫保证异常路径也 `Release`。
-  **已编译通过，真机存图场景未验证**。
+  **新建/覆盖/写失败/超时取消四条路径真机通过**。
 
 ## 2026-11
 

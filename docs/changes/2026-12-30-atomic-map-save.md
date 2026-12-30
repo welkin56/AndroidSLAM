@@ -58,33 +58,35 @@ GitHub issue #1（FuYeqi，基于 `7ddea37` 静态审查）指出「覆盖保存
 
 ## 验证
 
-**编译通过，真机存图场景未验证。**
+**编译通过；新建保存、覆盖保存、强制写失败、超时取消四条路径真机验证通过。**
 
 ```bash
 $ wsl.exe -d Ubuntu-24.04 --cd /home/welkin/SLAMAPP/SlamCapture -- env JAVA_HOME=/home/welkin/Android/jdk-17 ./gradlew :app:assembleDebug --console=plain
 BUILD SUCCESSFUL in 51s
 ```
 
-改动经 `git diff` 逐行复核：返回值签名与调用点一致、`SaveAtlas` 仅被 `SaveAtlasTo`
-与 `Shutdown` 调用、`CancelStop` 与 `Stop/Release` 同用 `mMutexStop`、临时文件路径与
-最终路径同目录。该 debug 包已用发布密钥重签后覆盖安装到手机（数据未清，见
-issue #1 的安装记录），下面这些场景仍待真机跑：
+真机日志（tag `slam`）：
 
-待用户执行：
-
-```bash
-# 编译
-./gradlew :app:assembleDebug
+```
+# 新建图首次保存 20:51:19.670 → .769 约 99 ms；.osa 17,671,702 B，无 .tmp
+# 覆盖保存 20:54:27.178 开始 → .180 Local Mapping STOP → .209 写 → .251 写完
+#          → .255 Local Mapping RELEASE → .255 存图完成；.osa 换成 14,198,552 B，无 .tmp
+# 再次覆盖 21:11:43.952 开始 → .956 STOP → 21:11:44.018 RELEASE → .019 完成（67 ms）
+# 强制写失败（临时改 SaveAtlas 返回 false）20:58:01.637 开始 → .639 STOP
+#          → .658 写 → .694 强制失败 → .696 RELEASE → .696 存图失败；
+#          旧 .osa sha256 7113172a… 未变、mtime 仍 20:54、无 .tmp
+# 超时取消（临时 kStopWaitMs=1）21:15:59.251 开始 → .252 LocalMapping 1 ms 内未停稳，
+#   放弃本次保存 → 存图失败；失败后同页重新开始，正常出 KF #446~#483（39 个）
+# 竞态：21:16:13.498 开始 → .500 Local Mapping STOP 与超时同毫秒（建图线程刚置停就被
+#   CancelStop 清掉 mbStopped）；21:17:47 再开始正常出 KF #486~#622（90 个）
+# 两次超时失败后 .osa sha256 仍为 6d844acf…、mtime 仍 21:11、无 .osa.tmp、无崩溃
 ```
 
-1. 正常路径：新建图 → 跑几秒 → 结束 → 保存 → 回入口页重新打开该图，确认能载入；
-   目录里没有 `.osa.tmp` 残留。
-2. 覆盖保存：同一张图跑两趟各存一次，确认旧文件被替换且仍能打开。
-3. 超时分支：临时把 `kStopWaitMs` 改小（如 1）验证 UI 报「地图保存失败」、旧 `.osa`
-   可打开、之后还能继续建图并再次存图。
-4. 写失败分支：临时让 `SaveAtlas` 返回 `false`（或把临时文件路径指向不可写位置），验证
-   UI 报保存失败、旧 `.osa` 完好、`traj/` 保留、再存能成功。
-5. 覆盖写一半强杀 `am force-stop`：旧 `.osa` 仍可加载，只剩 `.osa.tmp`。
+改动经 `git diff` 逐行复核：返回值签名与调用点一致、`SaveAtlas` 仅被 `SaveAtlasTo`
+与 `Shutdown` 调用、`CancelStop` 与 `Stop/Release` 同用 `mMutexStop`、临时文件路径与
+最终路径同目录。强制写失败后「继续跑」那一步当时被同页重启崩溃打断（见
+`2026-12-30-restart-same-page-crash.md`），修好崩溃后在超时分支里补齐了「失败后继续建图」
+的验证。
 
 ## 遗留
 
