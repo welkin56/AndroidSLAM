@@ -1362,8 +1362,7 @@ bool System::SaveAtlasTo(const std::string& path)
     mStrSaveAtlasToFile = path;
 
     // 先停止 LocalMapping，避免序列化过程中地图继续变化。
-    // 不能调 Stop()：它是给建图线程自己用的，保存线程调会直接把 mbStopped 置真，
-    // 建图线程还在处理关键帧时等待就结束了。只能 RequestStop 后轮询 isStopped。
+    // 不能调 Stop()：它会把 mbStopped 直接置真，不等建图线程真正停稳。
     if (mpLocalMapper != nullptr)
     {
         constexpr int kStopWaitMs = 5000;
@@ -1381,15 +1380,14 @@ bool System::SaveAtlasTo(const std::string& path)
         }
         if (!stopped)
         {
-            // 队列里还有关键帧或 mbNotStop 被占着。撤销请求而不是调 Release()，
-            // 后者会删掉尚未处理的关键帧；本次不保存，原文件不动。
+            // 没等到：撤销请求（不能调 Release，它会删掉待处理关键帧），放弃本次保存。
             mpLocalMapper->CancelStop();
             cout << "[MAP] LocalMapping " << kStopWaitMs << " ms 内未停稳，放弃本次保存" << endl;
             return false;
         }
     }
 
-    // 正常返回或异常退出都要恢复建图线程，否则它会一直停在暂停循环里。
+    // 作用域守卫：异常退出也要恢复建图线程，否则它会一直停在暂停循环里。
     struct ReleaseGuard
     {
         LocalMapping* lm;
@@ -2143,8 +2141,8 @@ bool System::SaveAtlas(int type){
     // Save the current session
     mpAtlas->PreSave();
 
-    // 目标是 path + ".osa"；先写同目录临时文件（rename 才是原子的），全部成功后再替换。
-    // 不再预先删除旧文件：写失败或中途被杀时旧地图仍完整可读。
+    // 目标是 path + ".osa"；写同目录临时文件后 rename 原子替换，
+    // 失败时旧 .osa 保持完整（不能先删旧文件再写）。
     const string pathSaveFileName = mStrSaveAtlasToFile + ".osa";
     const string tmpFileName = pathSaveFileName + ".tmp";
 

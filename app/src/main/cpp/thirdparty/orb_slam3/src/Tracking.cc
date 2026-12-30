@@ -2350,7 +2350,7 @@ void Tracking::Track()
         else if(!mlRelativeFramePoses.empty())
         {
             // This can happen if tracking is lost
-            // 同一页重新开始时 ClearTrajectory() 会清空这四张表，空表不能取 back()。
+            // 轨迹表可能被 ClearTrajectory() 清空，空表不能取 back()。
             mlRelativeFramePoses.push_back(mlRelativeFramePoses.back());
             mlpReferences.push_back(mlpReferences.back());
             mlFrameTimes.push_back(mlFrameTimes.back());
@@ -2821,8 +2821,7 @@ bool Tracking::TrackReferenceKeyFrame()
 void Tracking::UpdateLastFrame()
 {
     // Update pose according to reference keyframe
-    // ClearTrajectory() 可能在同页重新开始时清空轨迹表，而 mState / mLastFrame 还是上一趟的：
-    // 空表时保留 mLastFrame 已有位姿，不能对空 list 取 back()（未定义行为）。
+    // 轨迹表可能被 ClearTrajectory() 清空：空表时保留 mLastFrame 已有位姿。
     KeyFrame* pRef = mLastFrame.mpReferenceKF;
     if(pRef == nullptr)
         return;

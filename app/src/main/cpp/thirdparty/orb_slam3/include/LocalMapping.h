@@ -60,7 +60,7 @@ public:
     void RequestResetActiveMap(Map* pMap);
     bool Stop();
     void Release();
-    // 撤销 RequestStop 的请求；不清待处理关键帧队列。
+    // 撤销 RequestStop；保留待处理关键帧队列。
     void CancelStop();
     bool isStopped();
     bool stopRequested();

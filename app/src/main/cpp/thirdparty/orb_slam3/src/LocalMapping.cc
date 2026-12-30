@@ -874,6 +874,7 @@ void LocalMapping::CancelStop()
 {
     unique_lock<mutex> lock(mMutexStop);
     mbStopRequested = false;
+    // 置停与超时可能只差一拍；清了 mbStopped，Run() 才会退出暂停循环。
     mbStopped = false;
 }
 
