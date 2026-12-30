@@ -159,8 +159,9 @@ public:
     /**
      * add：把当前 atlas 另存到 path + ".osa"（path 不含扩展名）。
      * 文件名需要临时指定，因此不走 yaml；只在 SLAM 停止后调用。
+     * 等建图线程停稳后先写临时文件再原子改名，失败时返回 false 且保留原 .osa。
      */
-    void SaveAtlasTo(const std::string& path);
+    bool SaveAtlasTo(const std::string& path);
 
     /**
      * add：在进程内把 atlas 换回 path + ".osa" 的状态（path 为空表示空图）。
@@ -323,7 +324,7 @@ public:
 
 private:
 
-    void SaveAtlas(int type);
+    bool SaveAtlas(int type);
     bool LoadAtlas(int type);
 
     // add：与 LoadAtlas 相同，但路径由参数指定，并读入现有 Atlas（不替换指针）。

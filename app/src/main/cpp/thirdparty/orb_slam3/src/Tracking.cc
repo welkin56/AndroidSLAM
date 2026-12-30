@@ -2347,9 +2347,10 @@ void Tracking::Track()
             mlFrameTimes.push_back(mCurrentFrame.mTimeStamp);
             mlbLost.push_back(mState==LOST);
         }
-        else
+        else if(!mlRelativeFramePoses.empty())
         {
             // This can happen if tracking is lost
+            // 轨迹表可能被 ClearTrajectory() 清空，空表不能取 back()。
             mlRelativeFramePoses.push_back(mlRelativeFramePoses.back());
             mlpReferences.push_back(mlpReferences.back());
             mlFrameTimes.push_back(mlFrameTimes.back());
@@ -2820,9 +2821,15 @@ bool Tracking::TrackReferenceKeyFrame()
 void Tracking::UpdateLastFrame()
 {
     // Update pose according to reference keyframe
+    // 轨迹表可能被 ClearTrajectory() 清空：空表时保留 mLastFrame 已有位姿。
     KeyFrame* pRef = mLastFrame.mpReferenceKF;
-    Sophus::SE3f Tlr = mlRelativeFramePoses.back();
-    mLastFrame.SetPose(Tlr * pRef->GetPose());
+    if(pRef == nullptr)
+        return;
+    if(!mlRelativeFramePoses.empty())
+    {
+        Sophus::SE3f Tlr = mlRelativeFramePoses.back();
+        mLastFrame.SetPose(Tlr * pRef->GetPose());
+    }
 
     if(mnLastKeyFrameId==mLastFrame.mnId || mSensor==System::MONOCULAR || mSensor==System::IMU_MONOCULAR || !mbOnlyTracking)
         return;
