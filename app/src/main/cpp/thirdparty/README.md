@@ -90,6 +90,8 @@ PC 上跑 `mono_inertial_euroc` 做对照（M7 的验收项）用的还是上游
 
 | 33 | `orb_slam3/include/{System,Tracking}.h` + `src/{System,Tracking}.cc` | **新增** `System::SetCameraIntrinsics()` → `Tracking::SetCameraIntrinsics()`：换 `mpCamera` 的四个参数，同步 `mK` / `mK_` / `mDistCoef`，并置 `Frame::mbInitialComputations` | ⚠️ **不是上游 bug，是我们多出来的用法**：内参由 App 的标定表按对焦屈光度插值后注入，不再写进 yaml。上游的 `Tracking::ChangeCalibration` 不能直接用：它读 `Camera.fx`（实际键是 `Camera1.fx`，读出来是 0），而且只改 `mK` / `mDistCoef`、**没碰 `mpCamera`** —— `Frame` 的去畸变和反投影走的正是后者。只在 `nativeStart()` 之前调，见 `docs/changes/2026-10-28-intrinsics-profile.md` |
 
+| 34 | `orb_slam3/include/{System,LocalMapping}.h` + `src/System.cc`、`src/LocalMapping.cc` | 存图改为先写同目录 `.osa.tmp`、检查流状态后 `rename` 原子替换并返回 `bool`；`SaveAtlasTo` 改用 `RequestStop` + 轮询 `isStopped`（5 s 超时则 `CancelStop` 放弃本次），`Release` 由作用域守卫执行；`LocalMapping` 新增 `CancelStop()`（不清关键帧队列） | ⚠️ **上游写盘不原子，且原等待写错**：`SaveAtlas` 先删旧 `.osa` 再写，失败即丢原图且不报错；`SaveAtlasTo` 由保存线程调 `Stop()` 会自己把 `mbStopped` 置真，根本没等建图线程就序列化。见 issue #1 / `docs/changes/2026-12-30-atomic-map-save.md` |
+
 第 3、6、7 条是这次真编才暴露出来的 —— 光看代码不容易想到。
 
 ### 第 10 条说清楚

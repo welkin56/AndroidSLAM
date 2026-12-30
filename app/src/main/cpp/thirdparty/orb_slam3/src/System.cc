@@ -1356,23 +1356,47 @@ bool System::LoadWaypoints(const std::string& path)
     return true;
 }
 
-void System::SaveAtlasTo(const std::string& path)
+bool System::SaveAtlasTo(const std::string& path)
 {
     // SaveAtlas 只读取成员变量，因此先把路径写入成员。
     mStrSaveAtlasToFile = path;
 
-    // 先停止 LocalMapping，避免序列化过程中地图继续变化；等待有上限。
+    // 先停止 LocalMapping，避免序列化过程中地图继续变化。
+    // 不能调 Stop()：它是给建图线程自己用的，保存线程调会直接把 mbStopped 置真，
+    // 建图线程还在处理关键帧时等待就结束了。只能 RequestStop 后轮询 isStopped。
     if (mpLocalMapper != nullptr)
     {
+        constexpr int kStopWaitMs = 5000;
         mpLocalMapper->RequestStop();
-        for (int i = 0; i < 200 && !mpLocalMapper->Stop(); ++i)
+
+        bool stopped = false;
+        for (int i = 0; i < kStopWaitMs; ++i)
+        {
+            if (mpLocalMapper->isStopped() || mpLocalMapper->isFinished())
+            {
+                stopped = true;
+                break;
+            }
             usleep(1000);
+        }
+        if (!stopped)
+        {
+            // 队列里还有关键帧或 mbNotStop 被占着。撤销请求而不是调 Release()，
+            // 后者会删掉尚未处理的关键帧；本次不保存，原文件不动。
+            mpLocalMapper->CancelStop();
+            cout << "[MAP] LocalMapping " << kStopWaitMs << " ms 内未停稳，放弃本次保存" << endl;
+            return false;
+        }
     }
 
-    SaveAtlas(FileType::BINARY_FILE);
+    // 正常返回或异常退出都要恢复建图线程，否则它会一直停在暂停循环里。
+    struct ReleaseGuard
+    {
+        LocalMapping* lm;
+        ~ReleaseGuard() { if (lm != nullptr) lm->Release(); }
+    } guard{mpLocalMapper};
 
-    if (mpLocalMapper != nullptr)
-        mpLocalMapper->Release();
+    return SaveAtlas(FileType::BINARY_FILE);
 }
 
 bool System::ReloadAtlasFrom(const std::string& path)
@@ -2112,45 +2136,79 @@ void System::InsertTrackTime(double& time)
 }
 #endif
 
-void System::SaveAtlas(int type){
-    if(!mStrSaveAtlasToFile.empty())
+bool System::SaveAtlas(int type){
+    if(mStrSaveAtlasToFile.empty())
+        return false;
+
+    // Save the current session
+    mpAtlas->PreSave();
+
+    // 目标是 path + ".osa"；先写同目录临时文件（rename 才是原子的），全部成功后再替换。
+    // 不再预先删除旧文件：写失败或中途被杀时旧地图仍完整可读。
+    const string pathSaveFileName = mStrSaveAtlasToFile + ".osa";
+    const string tmpFileName = pathSaveFileName + ".tmp";
+
+    string strVocabularyChecksum = CalculateCheckSum(mStrVocabularyFilePath,TEXT_FILE);
+    std::size_t found = mStrVocabularyFilePath.find_last_of("/\\");
+    string strVocabularyName = mStrVocabularyFilePath.substr(found+1);
+
+    bool writeOk = false;
+    try
     {
-        //clock_t start = clock();
-
-        // Save the current session
-        mpAtlas->PreSave();
-
-        // 去掉上游的 "./" 前缀，避免绝对路径被解析为相对路径。
-        string pathSaveFileName = mStrSaveAtlasToFile + ".osa";
-
-        string strVocabularyChecksum = CalculateCheckSum(mStrVocabularyFilePath,TEXT_FILE);
-        std::size_t found = mStrVocabularyFilePath.find_last_of("/\\");
-        string strVocabularyName = mStrVocabularyFilePath.substr(found+1);
+        std::ofstream ofs(tmpFileName, std::ios::binary | std::ios::trunc);
+        if(!ofs.is_open())
+        {
+            cout << "Cannot open " << tmpFileName << " for writing" << endl;
+            return false;
+        }
 
         if(type == TEXT_FILE) // File text
         {
             cout << "Starting to write the save text file " << endl;
-            std::remove(pathSaveFileName.c_str());
-            std::ofstream ofs(pathSaveFileName, std::ios::binary);
-            boost::archive::text_oarchive oa(ofs);
-
-            oa << strVocabularyName;
-            oa << strVocabularyChecksum;
-            oa << mpAtlas;
-            cout << "End to write the save text file" << endl;
+            {
+                boost::archive::text_oarchive oa(ofs);
+                oa << strVocabularyName;
+                oa << strVocabularyChecksum;
+                oa << mpAtlas;
+            }
+            ofs.close();
+            writeOk = !ofs.fail();
+            if(writeOk)
+                cout << "End to write the save text file" << endl;
         }
         else if(type == BINARY_FILE) // File binary
         {
-            cout << "Starting to write the save binary file" << endl;
-            std::remove(pathSaveFileName.c_str());
-            std::ofstream ofs(pathSaveFileName, std::ios::binary);
-            boost::archive::binary_oarchive oa(ofs);
-            oa << strVocabularyName;
-            oa << strVocabularyChecksum;
-            oa << mpAtlas;
-            cout << "End to write save binary file" << endl;
+            cout << "Starting to write the save binary file " << endl;
+            {
+                boost::archive::binary_oarchive oa(ofs);
+                oa << strVocabularyName;
+                oa << strVocabularyChecksum;
+                oa << mpAtlas;
+            }
+            ofs.close();
+            writeOk = !ofs.fail();
+            if(writeOk)
+                cout << "End to write save binary file" << endl;
         }
     }
+    catch(...)
+    {
+        writeOk = false;
+        cout << "写 " << tmpFileName << " 时抛异常" << endl;
+    }
+
+    if(!writeOk)
+    {
+        std::remove(tmpFileName.c_str());
+        return false;
+    }
+    if(std::rename(tmpFileName.c_str(), pathSaveFileName.c_str()) != 0)
+    {
+        std::remove(tmpFileName.c_str());
+        cout << "改名失败：" << tmpFileName << " → " << pathSaveFileName << endl;
+        return false;
+    }
+    return true;
 }
 
 bool System::LoadAtlas(int type)

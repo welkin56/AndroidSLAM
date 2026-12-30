@@ -870,6 +870,13 @@ void LocalMapping::Release()
     cout << "Local Mapping RELEASE" << endl;
 }
 
+void LocalMapping::CancelStop()
+{
+    unique_lock<mutex> lock(mMutexStop);
+    mbStopRequested = false;
+    mbStopped = false;
+}
+
 bool LocalMapping::AcceptKeyFrames()
 {
     unique_lock<mutex> lock(mMutexAccept);

@@ -383,9 +383,9 @@ void maybeSaveMap(Engine& e, ORB_SLAM3::System* sys) {
 
     printf("[MAP] 开始存图 → %s.osa\n", path.c_str());
     fflush(stdout);
-    bool ok = true;
+    bool ok = false;
     try {
-        sys->SaveAtlasTo(path);
+        ok = sys->SaveAtlasTo(path);
     } catch (...) {
         ok = false;
     }

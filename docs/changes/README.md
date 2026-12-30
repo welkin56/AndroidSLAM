@@ -7,6 +7,14 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 
 ---
 
+## 2026-12
+
+- [2026-12-30 存图原子写 + 真正等建图线程停稳（issue #1）](2026-12-30-atomic-map-save.md)
+  —— `SaveAtlas` 改为写同目录 `.tmp`、查流状态后 `rename`，失败保留原 `.osa` 并返回失败；
+  `SaveAtlasTo` 不再由保存线程调 `Stop()`（那等于不等），改为 `RequestStop` + 轮询
+  `isStopped`（5 s 超时 → `CancelStop` 放弃本次），并用作用域守卫保证异常路径也 `Release`。
+  **已编译通过，真机存图场景未验证**。
+
 ## 2026-11
 
 - [2026-11-06 release 内置词袋并配置签名](2026-11-06-release-vocab-and-signing.md)
