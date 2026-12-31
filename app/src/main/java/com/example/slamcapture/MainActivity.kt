@@ -17,7 +17,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
@@ -178,6 +180,17 @@ class MainActivity : AppCompatActivity() {
     private var trkMsgUntil = 0L
 
     private val uiHandler = Handler(Looper.getMainLooper())
+
+    /** 从「保存这一趟？」点「查看录像」带去录像库的 base；回来后再问一次。 */
+    private var pendingKeepBase: File? = null
+    private val recordingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        pendingKeepBase?.let { b ->
+            pendingKeepBase = null
+            if (!isFinishing && !isDestroyed) askKeepRun(b)
+        }
+    }
 
     /** 开关状态的持久化。 */
     private val pref by lazy { getSharedPreferences(PREF, MODE_PRIVATE) }
@@ -653,6 +666,19 @@ class MainActivity : AppCompatActivity() {
         btnMapViewer.setOnClickListener {
             drawer.closeDrawer(GravityCompat.END)
             openMapViewer()
+        }
+        findViewById<Button>(R.id.btnMapRecordings).setOnClickListener {
+            drawer.closeDrawer(GravityCompat.END)
+            val dir = sessionDir
+            if (dir == null) {
+                Toast.makeText(this, "还没有地图会话，先准备 SLAM", Toast.LENGTH_SHORT).show()
+            } else {
+                Log.i(TAG, "查看地图录像：${dir.name}")
+                // 当前目录的 run json + 本趟还没写 json 的录像一起算进去。
+                startActivity(
+                    RecordingListActivity.intent(this, highlight = runRecIds, mapDir = dir.name)
+                )
+            }
         }
         tvViewerMap.setOnClickListener { showMapListDialog() }
         findViewById<Button>(R.id.btnViewerCurrent).setOnClickListener { jumpToCurrentMap() }
@@ -2509,15 +2535,22 @@ class MainActivity : AppCompatActivity() {
                 } + "\n")
             if (resets > 0) append("地图被重置 $resets 次 —— 轨迹只保留了最后一段\n")
             append("\n${base.parentFile?.absolutePath ?: base.absolutePath}")
-            if (segs > 0) append("\n\n录像在录像库：${RecordingStore.root(this@MainActivity).absolutePath}")
+            if (segs > 0) append("\n\n本趟录像 $segs 段，已存入录像库。")
         }
-        MaterialAlertDialogBuilder(this)
+        val b = MaterialAlertDialogBuilder(this)
             .setTitle("保存这一趟？")
             .setMessage(msg)
             .setPositiveButton("保存") { _, _ -> keepRun(base) }
             .setNegativeButton("不保存") { _, _ -> onDropTrajectory(base) }
             .setOnCancelListener { keepRun(base) }
-            .show()
+        if (segs > 0) {
+            // 先看录像再决定保存/删除：回来后重新弹这个框，不丢当前选择。
+            b.setNeutralButton("查看录像") { _, _ ->
+                pendingKeepBase = base
+                recordingsLauncher.launch(RecordingListActivity.intent(this, runRecIds))
+            }
+        }
+        b.show()
     }
 
     /**

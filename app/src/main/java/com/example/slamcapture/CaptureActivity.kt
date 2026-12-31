@@ -9,6 +9,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -54,6 +55,7 @@ class CaptureActivity : AppCompatActivity() {
 
     private lateinit var btnA: Button
     private lateinit var btnB: Button
+    private lateinit var btnOpenRecordings: Button
     private lateinit var tvStatus: TextView
     private lateinit var preview: PreviewView
 
@@ -136,10 +138,15 @@ class CaptureActivity : AppCompatActivity() {
 
         btnA = findViewById(R.id.btnA)
         btnB = findViewById(R.id.btnB)
+        btnOpenRecordings = findViewById(R.id.btnOpenRecordings)
         tvStatus = findViewById(R.id.tvStatus)
         preview = findViewById(R.id.preview)
         btnBTint = btnB.backgroundTintList
         btnBTextColor = btnB.currentTextColor
+        btnOpenRecordings.setOnClickListener {
+            val ids = listOfNotNull(lastSessionDir?.name)
+            startActivity(RecordingListActivity.intent(this, ids))
+        }
 
         // 相机线程与 Activity 同生命周期，start/stop 按队列顺序执行。
         val ct = HandlerThread("camera").also { it.start() }
@@ -431,10 +438,11 @@ class CaptureActivity : AppCompatActivity() {
 
         val body = buildString {
             if (w != null) append(w.stats()) else append("已准备，未记录")
-            lastSessionDir?.let { append("\n上一次：${it.absolutePath}") }
+            lastSessionDir?.let { append("\n已保存到录像库：${it.name}") }
             cam.lastError?.let { append("\n相机：$it") }
         }
         tvStatus.text = "$head\n\n$body"
+        btnOpenRecordings.visibility = if (lastSessionDir != null) View.VISIBLE else View.GONE
     }
 
     // ---------------- 权限 ----------------

@@ -607,6 +607,15 @@
                 android:layout_height="wrap_content"
                 android:text="地图查看" />
 
+            <!-- 当前地图目录关联的录像：录像本体在录像库里，这里按地图的引用筛过去。 -->
+            <Button
+                android:id="@+id/btnMapRecordings"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="本图录像" />
+
             <!-- 诊断面板：日常不展开。所有数字、路径、保存结果都在这里。 -->
             <LinearLayout
                 android:id="@+id/drawerDiagHeader"

@@ -3,10 +3,14 @@ package com.example.slamcapture
 import android.content.Context
 import android.util.Log
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * 录像库：所有原始录像（相机帧 + IMU）的统一存放处。
@@ -81,6 +85,191 @@ object RecordingStore {
             }
         }
         return false
+    }
+
+    /** 录像列表里一行所需的全部信息；字段缺失（老录像、坏 meta）时取 0/空。 */
+    data class RecordingInfo(
+        val id: String,
+        val dir: File,
+        val createdMs: Long,
+        val source: String,
+        val durationS: Double,
+        val frames: Long,
+        val framesDropped: Long,
+        val imu: Long,
+        val imuDropped: Long,
+        val imuGapOver5ms: Long,
+        val imuMaxGapMs: Double,
+        val forced: Boolean,
+        val sizeBytes: Long,
+    )
+
+    /** 列出录像库里的全部录像，按时间倒序。 */
+    fun list(ctx: Context): List<RecordingInfo> {
+        val root = root(ctx)
+        val dirs = root.listFiles { f ->
+            f.isDirectory && !f.name.endsWith(".deleting") && !f.name.startsWith(".")
+        } ?: return emptyList()
+        return dirs.map { info(it) }.sortedByDescending { it.createdMs }
+    }
+
+    private fun info(dir: File): RecordingInfo {
+        val meta = try {
+            val f = File(dir, "meta.json")
+            if (f.isFile) JSONObject(f.readText()) else null
+        } catch (_: Exception) {
+            null
+        }
+        return RecordingInfo(
+            id = dir.name,
+            dir = dir,
+            createdMs = createdMs(meta, dir),
+            source = meta?.optString("source").orEmpty(),
+            durationS = meta?.optDouble("duration_s", 0.0) ?: 0.0,
+            frames = meta?.optLong("frames_written", 0L) ?: 0L,
+            framesDropped = meta?.optLong("frames_dropped", 0L) ?: 0L,
+            imu = meta?.optLong("imu_written", 0L) ?: 0L,
+            imuDropped = meta?.optLong("imu_dropped", 0L) ?: 0L,
+            imuGapOver5ms = meta?.optLong("imu_gap_over_5ms", 0L) ?: 0L,
+            imuMaxGapMs = (meta?.optLong("imu_max_pair_gap_ns", 0L) ?: 0L) / 1e6,
+            forced = meta?.optBoolean("forced", false) ?: false,
+            sizeBytes = dirSize(dir),
+        )
+    }
+
+    /** 优先 meta.created，其次目录名里的时间戳，最后退回 mtime。 */
+    private fun createdMs(meta: JSONObject?, dir: File): Long {
+        val s = meta?.optString("created").orEmpty()
+        if (s.isNotEmpty()) {
+            try {
+                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).parse(s)?.let { return it.time }
+            } catch (_: Exception) {
+            }
+        }
+        if (dir.name.length >= 15) {
+            try {
+                SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                    .parse(dir.name.substring(0, 15))?.let { return it.time }
+            } catch (_: Exception) {
+            }
+        }
+        return dir.lastModified()
+    }
+
+    private fun dirSize(dir: File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    /** 引用这个录像的地图目录名（用于删除前提示）。 */
+    fun referencingMaps(ctx: Context, id: String): List<String> {
+        val ext = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+        val maps = File(ext, "maps")
+        val mapsDirs = maps.listFiles { f -> f.isDirectory } ?: return emptyList()
+        val needle = "\"$id\""
+        val out = ArrayList<String>()
+        for (m in mapsDirs) {
+            val files = ArrayList<File>()
+            m.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }?.forEach { d ->
+                d.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.let { files.addAll(it) }
+            }
+            File(m, "traj").listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.let { files.addAll(it) }
+            val hit = files.any { f ->
+                try {
+                    f.readText().contains(needle)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (hit) out.add(m.name)
+        }
+        return out
+    }
+
+    /** 列表 / 详情页展示用的来源标签。 */
+    fun sourceLabel(source: String): String = when (source.lowercase(Locale.US)) {
+        "slam" -> "SLAM 内"
+        "capture" -> "录制页"
+        else -> "未知来源"
+    }
+
+    /** 按 id 取一条录像的元信息；目录不存在返回 null。 */
+    fun infoOf(ctx: Context, id: String): RecordingInfo? =
+        find(ctx, id)?.let { info(it) }
+
+    /** 一帧相机图像的时间戳与 PNG 文件。 */
+    class FrameRef(val tsNs: Long, val file: File)
+
+    /** 解析 cam0/data.csv，返回按时间戳升序、且图片文件实际存在的帧。 */
+    fun loadFrames(dir: File): List<FrameRef> {
+        val csv = File(dir, "cam0/data.csv")
+        val dataDir = File(dir, "cam0/data")
+        val out = ArrayList<FrameRef>()
+        try {
+            csv.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val comma = line.indexOf(',')
+                    if (comma <= 0) continue
+                    val ts = line.substring(0, comma).toLongOrNull() ?: continue
+                    val f = File(dataDir, line.substring(comma + 1).trim())
+                    if (f.isFile) out.add(FrameRef(ts, f))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "读取相机帧列表失败：${csv.absolutePath}", e)
+        }
+        out.sortBy { it.tsNs }
+        return out
+    }
+
+    /** 一张地图目录里所有 run json 引用的录像 id（去重、保持出现顺序）。 */
+    fun mapRecordingIds(mapDir: File): List<String> {
+        if (!mapDir.isDirectory) return emptyList()
+        val files = ArrayList<File>()
+        File(mapDir, "traj").listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.let { files.addAll(it) }
+        mapDir.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }?.forEach { d ->
+            d.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.let { files.addAll(it) }
+        }
+        val out = LinkedHashSet<String>()
+        for (f in files) {
+            try {
+                val arr = JSONObject(f.readText()).optJSONArray("recordings") ?: continue
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i)
+                    if (id.isNotEmpty()) out.add(id)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return out.toList()
+    }
+
+    /** 目录打包为 zip（相对路径 + 顶层目录名）；失败时删除半截文件。 */
+    fun zipDir(src: File, dst: File): Boolean {
+        val parent = dst.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) return false
+        var ok = false
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(dst))).use { zos ->
+                val base = src.parentFile?.absolutePath?.length ?: 0
+                src.walkTopDown().forEach { f ->
+                    val name = f.absolutePath.substring(base + 1).replace(File.separatorChar, '/')
+                    if (f.isDirectory) {
+                        zos.putNextEntry(ZipEntry("$name/"))
+                        zos.closeEntry()
+                    } else {
+                        zos.putNextEntry(ZipEntry(name))
+                        f.inputStream().use { it.copyTo(zos) }
+                        zos.closeEntry()
+                    }
+                }
+            }
+            ok = true
+        } catch (e: Exception) {
+            Log.e(TAG, "打包失败：${src.absolutePath} → ${dst.absolutePath}", e)
+        }
+        if (!ok) dst.delete()
+        return ok
     }
 
     /**
