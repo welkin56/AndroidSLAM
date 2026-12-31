@@ -51,6 +51,12 @@ class EntryActivity : AppCompatActivity() {
             startActivity(Intent(this, CaptureActivity::class.java))
         }
 
+        // 录像库：所有原始录像的统一入口，和地图无关。
+        findViewById<Button>(R.id.btnRecordings).setOnClickListener {
+            Log.i(TAG, "进录像库")
+            startActivity(RecordingListActivity.intent(this))
+        }
+
         // 标定同理：不载图、不开 SLAM，只算内参。先进档位列表，在那里管理/新建各屈光度。
         findViewById<Button>(R.id.btnCalib).setOnClickListener {
             Log.i(TAG, "进标定档位列表")
@@ -137,13 +143,22 @@ class EntryActivity : AppCompatActivity() {
 
     private fun mapsDir(): File = File(getExternalFilesDir(null) ?: filesDir, MAPS_DIR)
 
-    /** 长按菜单。改名和删除都会动磁盘，先让用户挑。 */
+    /** 长按菜单。改名和删除都会动磁盘，先让用户挑；地图有关联录像时多一项「录像」。 */
     private fun showMapActions(osa: File) {
+        val dir = osa.parentFile
+        val recCount = dir?.let { RecordingStore.mapRecordingIds(it).size } ?: 0
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        if (dir != null && recCount > 0) {
+            actions.add("录像（$recCount 段）" to {
+                Log.i(TAG, "查看地图录像：${dir.name}（$recCount 段）")
+                startActivity(RecordingListActivity.intent(this, mapDir = dir.name))
+            })
+        }
+        actions.add("重命名" to { askRenameMap(osa) })
+        actions.add("删除" to { askDeleteMap(osa) })
         MaterialAlertDialogBuilder(this)
             .setTitle(mapTitle(osa))
-            .setItems(arrayOf("重命名", "删除")) { _, which ->
-                if (which == 0) askRenameMap(osa) else askDeleteMap(osa)
-            }
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
             .setNegativeButton("取消", null)
             .show()
     }

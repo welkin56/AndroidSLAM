@@ -9,6 +9,11 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 
 ## 2026-12
 
+- [2026-12-31 录像库入口与列表页（阶段 2）](2026-12-31-recording-library-ui.md)
+  —— 首页加「录像」按钮进 `RecordingListActivity`：列表显示时间/来源/时长/帧数/IMU/大小与
+  掉帧/配对异常，可按来源筛选/按时间排序，长按导出（zip 到 `share/` + 系统分享）或删除
+  （提示被哪些地图引用），点击留查看器接口。地图长按菜单的「录像（N 段）」与 SLAM 抽屉
+  「本图录像」按 `mapRecordingIds` 只显示该图关联的录像。**真机验证通过**。
 - [2026-12-31 IMU 就绪判定要求加速度计与陀螺仪都出数（issue #4）](2026-12-31-imu-ready-both-sensors.md)
   —— `ready` 改为两路各自 500 ms 内有样本；陀螺仪时间戳在所有提前返回之前更新；
   `registerListener` 检查返回值并逐路回退 200 Hz。**已编译，真机验证通过**。
@@ -18,7 +23,7 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 - [2026-12-30 录像独立成库：地图不再内嵌 rec，另存为只软引用（含 #2/#5）](2026-12-30-recording-library.md)
   —— 新增 `files/recordings/<id>/` 录像库（录制页与 SLAM 内录制都写这里，旧位置启动时
   `rename` 迁入）；地图 run json 只记 `recordings:[id]`；另存为不再拷录像、不再有 `curRecDir`，
-  删除时按引用保留并修掉传入旧 base 的 bug。**编译与迁移通过；新流程待真机**。
+  删除时按引用保留并修掉传入旧 base 的 bug。**迁移、录制入库、另存软引用、删除归属真机验证通过**。
 - [2026-12-30 同一页结束后再开始：首帧 UpdateLastFrame 崩（SIGABRT）](2026-12-30-restart-same-page-crash.md)
   —— `start()` 里 `ClearFrameTrajectory()` 清空四张轨迹表，但 `mState`/`mLastFrame` 仍是
   上一趟的，`UpdateLastFrame()` 对空 `mlRelativeFramePoses` 取 `back()` 得到垃圾位姿，

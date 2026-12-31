@@ -32,20 +32,43 @@
         android:textAppearance="?attr/textAppearanceBodyMedium"
         android:textColor="?attr/colorOnSurfaceVariant" />
 
-    <Button
-        android:id="@+id/btnNewMap"
+    <!-- 新建地图和录制模式并排：都是「不选已有地图」的起点。 -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="54dp"
+        android:layout_height="wrap_content"
         android:layout_marginStart="20dp"
         android:layout_marginTop="24dp"
         android:layout_marginEnd="20dp"
-        android:text="新建地图"
-        android:textSize="15sp"
-        app:cornerRadius="16dp"
-        app:icon="@drawable/ic_add"
-        app:iconGravity="textStart"
-        app:iconSize="20dp"
-        app:iconTint="?attr/colorOnPrimary" />
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnNewMap"
+            android:layout_width="0dp"
+            android:layout_height="54dp"
+            android:layout_weight="1"
+            android:text="新建地图"
+            android:textSize="15sp"
+            app:cornerRadius="16dp"
+            app:icon="@drawable/ic_add"
+            app:iconGravity="textStart"
+            app:iconSize="20dp"
+            app:iconTint="?attr/colorOnPrimary" />
+
+        <Button
+            android:id="@+id/btnRecordMode"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="54dp"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:text="录制模式"
+            android:textSize="15sp"
+            app:cornerRadius="16dp"
+            app:icon="@drawable/ic_record"
+            app:iconGravity="textStart"
+            app:iconSize="20dp"
+            app:iconTint="?attr/colorOnSecondaryContainer" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -111,7 +134,7 @@
             android:scrollbars="none" />
     </FrameLayout>
 
-    <!-- 录制模式和上面的「选地图」是两条不同的轴 —— 它不碰地图，直接进采集页。 -->
+    <!-- 录像库和标定是「不选地图」的独立入口，和上面的选地图分开摆。 -->
     <com.google.android.material.divider.MaterialDivider
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -127,21 +150,17 @@
         android:layout_marginBottom="20dp"
         android:orientation="horizontal">
 
+        <!-- 录像库和标定一样是「不选地图」的独立入口。 -->
         <Button
-            android:id="@+id/btnRecordMode"
+            android:id="@+id/btnRecordings"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="0dp"
             android:layout_height="52dp"
             android:layout_weight="1"
-            android:text="录制模式"
+            android:text="录像"
             android:textSize="15sp"
-            app:cornerRadius="16dp"
-            app:icon="@drawable/ic_record"
-            app:iconGravity="textStart"
-            app:iconSize="20dp"
-            app:iconTint="?attr/colorOnSecondaryContainer" />
+            app:cornerRadius="16dp" />
 
-        <!-- 标定和录制一样是「不选地图」的独立入口。 -->
         <Button
             android:id="@+id/btnCalib"
             style="@style/Widget.Material3.Button.TonalButton"
