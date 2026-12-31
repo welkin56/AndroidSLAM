@@ -9,6 +9,12 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 
 ## 2026-12
 
+- [2026-12-31 IMU 就绪判定要求加速度计与陀螺仪都出数（issue #4）](2026-12-31-imu-ready-both-sensors.md)
+  —— `ready` 改为两路各自 500 ms 内有样本；陀螺仪时间戳在所有提前返回之前更新；
+  `registerListener` 检查返回值并逐路回退 200 Hz。**已编译，真机验证通过**。
+- [2026-12-31 切换地图后投影内参不更新（issue #3）](2026-12-31-projection-intrinsics-cache.md)
+  —— `setIntrinsics()` 成功后让 `gIntr` 失效，`getPinned()` 下次重读并打一行
+  `[M6] 投影内参`。**已编译，真机验证通过**。
 - [2026-12-30 录像独立成库：地图不再内嵌 rec，另存为只软引用（含 #2/#5）](2026-12-30-recording-library.md)
   —— 新增 `files/recordings/<id>/` 录像库（录制页与 SLAM 内录制都写这里，旧位置启动时
   `rename` 迁入）；地图 run json 只记 `recordings:[id]`；另存为不再拷录像、不再有 `curRecDir`，
