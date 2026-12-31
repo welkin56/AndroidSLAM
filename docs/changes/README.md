@@ -9,6 +9,10 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 
 ## 2026-12
 
+- [2026-12-30 录像独立成库：地图不再内嵌 rec，另存为只软引用（含 #2/#5）](2026-12-30-recording-library.md)
+  —— 新增 `files/recordings/<id>/` 录像库（录制页与 SLAM 内录制都写这里，旧位置启动时
+  `rename` 迁入）；地图 run json 只记 `recordings:[id]`；另存为不再拷录像、不再有 `curRecDir`，
+  删除时按引用保留并修掉传入旧 base 的 bug。**编译与迁移通过；新流程待真机**。
 - [2026-12-30 同一页结束后再开始：首帧 UpdateLastFrame 崩（SIGABRT）](2026-12-30-restart-same-page-crash.md)
   —— `start()` 里 `ClearFrameTrajectory()` 清空四张轨迹表，但 `mState`/`mLastFrame` 仍是
   上一趟的，`UpdateLastFrame()` 对空 `mlRelativeFramePoses` 取 `back()` 得到垃圾位姿，

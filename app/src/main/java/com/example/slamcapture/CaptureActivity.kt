@@ -459,13 +459,7 @@ class CaptureActivity : AppCompatActivity() {
 
     // ---------------- 文件 ----------------
 
-    private fun newSessionDir(): File {
-        // 外部存储不可用时退到内部存储；不能把 null 传给 File 构造器。
-        val base = getExternalFilesDir(null) ?: filesDir
-        val dir = File(File(base, "sessions"), "session_${System.currentTimeMillis()}")
-        dir.mkdirs()
-        return dir
-    }
+    private fun newSessionDir(): File = RecordingStore.newRecordingDir(this)
 
     /**
      * 删除一个 session 目录。

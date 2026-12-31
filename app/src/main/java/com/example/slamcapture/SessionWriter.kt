@@ -97,6 +97,10 @@ class SessionWriter(val sessionDir: File) {
     @Volatile
     var withSlam = false
 
+    /** 录像来源：录制页 "capture" / SLAM 内录制 "slam"，写进 meta.json。 */
+    @Volatile
+    var source: String = "capture"
+
     /** 第一帧落盘的时刻；0 表示没有写入。只由 writer 线程写。 */
     @Volatile
     var firstFrameTsNs = 0L
@@ -248,6 +252,7 @@ class SessionWriter(val sessionDir: File) {
             File(sessionDir, "meta.json").writeText(
                 """
                 {
+                  "source": "$source",
                   "duration_s": $elapsedS,
                   "forced": $forced,
                   "with_slam": $withSlam,

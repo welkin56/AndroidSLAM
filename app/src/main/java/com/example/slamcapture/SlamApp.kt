@@ -14,6 +14,8 @@ class SlamApp : Application() {
     override fun onCreate() {
         super.onCreate()
         DynamicColors.applyToActivitiesIfAvailable(this)
+        // 旧录像散落在 sessions/ 和 maps/*/rec/，启动时后台搬进录像库；只 rename，很快。
+        Thread({ RecordingStore.migrateLegacy(this) }, "rec-migrate").start()
     }
 }
 
