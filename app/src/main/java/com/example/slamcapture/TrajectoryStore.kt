@@ -14,8 +14,6 @@ object TrajectoryStore {
 
     fun trajDir(session: File): File = File(session, "traj")
 
-    fun recDir(session: File): File = File(session, "rec")
-
     /** 地图名 → 可用的目录名：替换路径分隔符和控制字符，限长 40。空串表示不可用。 */
     fun cleanMapName(raw: String): String {
         val s = raw.map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }

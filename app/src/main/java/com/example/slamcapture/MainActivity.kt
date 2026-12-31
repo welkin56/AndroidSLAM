@@ -24,7 +24,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
-import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
@@ -277,8 +276,11 @@ class MainActivity : AppCompatActivity() {
     /** 本趟时间戳，轨迹和录像共用。 */
     private var runStamp = ""
 
-    /** 本趟录像目录 <会话>/rec/<runStamp>/；未录制时为 null。 */
-    private var curRecDir: File? = null
+    /** 本趟新建的录像 id（录像库 recordings/<id>）；未录制时为空。 */
+    private val runRecIds = ArrayList<String>()
+
+    /** 最近一次另存失败的原因；成功时为 null。 */
+    private var copyError: String? = null
 
     /**
      * 本趟轨迹前缀（含目录、不含扩展名）：<会话>/traj/traj-<runStamp>。
@@ -1017,7 +1019,7 @@ class MainActivity : AppCompatActivity() {
         // 一趟固定一个时间戳；轨迹先落 traj/，存图成功才归档到 map-<id>/。
         runStamp = stamp()
         curTrajBase = null
-        curRecDir = null
+        runRecIds.clear()
         runMapId = -1
         runMerges = emptyList()
         histDirty = true   // 新一趟：显示用的图 id / 合并链都会变
@@ -1129,21 +1131,17 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (writer != null) return
-        val session = sessionDir
-        if (session == null || runStamp.isEmpty()) {
-            Log.w(TAG, "没有会话目录，不能录")
+        if (runStamp.isEmpty()) {
+            Log.w(TAG, "没有本趟时间戳，不能录")
             return
         }
 
-        // 本趟录像目录为 rec/<runStamp>/；中途开始录制也使用同一目录。
-        val run = curRecDir
-            ?: File(TrajectoryStore.recDir(session), runStamp).also { curRecDir = it }
-
-        // 每段使用独立目录；复用目录会截断 CSV，导致与已有 PNG 不匹配。
-        val dir = nextSessionDir(run)
+        // 每段录像在录像库独立成目录；写完即不可变，地图只按 id 引用。
+        val dir = RecordingStore.newRecordingDir(this)
         val w = SessionWriter(dir)
         // 标记为 SLAM 期间录制；格式与录制模式相同，但帧率受落盘影响。
         w.withSlam = true
+        w.source = "slam"
         // 内参也落一份，事后才能知道这段数据是在什么条件下采的。
         activeRow?.let { r ->
             w.calib = SessionWriter.CalibSnapshot(
@@ -1156,11 +1154,13 @@ class MainActivity : AppCompatActivity() {
         w.start()
         if (w.ioError != null) {
             Log.e(TAG, "建 session 文件失败：${w.ioError}")
+            dir.deleteRecursively()
             uiMessage = "无法创建输出文件：${w.ioError}\n$dir"
             swRecord.isChecked = false   // 写不进去就别让开关骗人
             render()
             return
         }
+        runRecIds += dir.name
         writer = w
         recording = true
         imu?.attach(w)
@@ -2467,18 +2467,6 @@ class MainActivity : AppCompatActivity() {
     /** 目录名和地图文件名使用的时间戳格式。 */
     private fun stamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
-    /** 返回 rec/<runStamp>/session-M/，M 取第一个未占用的编号。 */
-    private fun nextSessionDir(run: File): File {
-        var n = 1
-        while (File(run, "session-$n").exists()) n++
-        return File(run, "session-$n")
-    }
-
-    /** 本趟已录制的段：rec/<runStamp>/session-M/。 */
-    private fun sessionDirs(run: File?): List<File> =
-        run?.listFiles { f -> f.isDirectory && f.name.startsWith("session-") }
-            ?.sorted() ?: emptyList()
-
     /**
      * 本趟轨迹前缀（不含扩展名）：<会话>/traj/traj-<runStamp>。
      * 图保存前 map id 可能被复用，因此先放在 traj/。
@@ -2508,12 +2496,12 @@ class MainActivity : AppCompatActivity() {
      * 点击外部或返回键都视为保留，只有明确选择「不保存」才丢弃。
      */
     private fun askKeepRun(base: File) {
-        val segs = sessionDirs(curRecDir).size
+        val segs = runRecIds.size
         val resets = SlamBridge.nativeResetCount()
         val msg = buildString {
             append("轨迹 ${SlamBridge.nativeTrajSize()} 点")
             if (runMapId >= 0) append(" · 图 #$runMapId")
-            if (segs > 0) append("，会话 $segs 段")
+            if (segs > 0) append("，本趟录像 $segs 段")
             append("\n")
             if (runMerges.isNotEmpty())
                 append("本趟合并：" + runMerges.joinToString("，") {
@@ -2521,6 +2509,7 @@ class MainActivity : AppCompatActivity() {
                 } + "\n")
             if (resets > 0) append("地图被重置 $resets 次 —— 轨迹只保留了最后一段\n")
             append("\n${base.parentFile?.absolutePath ?: base.absolutePath}")
+            if (segs > 0) append("\n\n录像在录像库：${RecordingStore.root(this@MainActivity).absolutePath}")
         }
         MaterialAlertDialogBuilder(this)
             .setTitle("保存这一趟？")
@@ -2548,13 +2537,6 @@ class MainActivity : AppCompatActivity() {
         val existing = dir.listFiles { f -> f.isFile && f.name.endsWith(".osa") }
             ?.maxByOrNull { it.lastModified() }
 
-        // 只有「另存为」用得上。不勾就只拷轨迹（几毫秒），
-        // 勾了连录像一起拷 —— 那是原始数据，一段可能几百 MB。
-        val copyRec = MaterialCheckBox(this).apply {
-            text = "另存时连录像一起拷"
-            setPadding(56, 0, 56, 0)
-        }
-
         val b = MaterialAlertDialogBuilder(this)
             .setTitle("保存地图？")
             .setMessage(
@@ -2564,9 +2546,9 @@ class MainActivity : AppCompatActivity() {
                     //（Atlas::PreSave 只会剔掉没有关键帧的空图）。
                     if (atlasBuf[0] > 1)
                         append("\n\n注意：这个 .osa 里会有 ${atlasBuf[0]} 张图，不只是当前这一张。")
+                    append("\n\n录像在录像库，不随另存复制。")
                 }
             )
-            .setView(copyRec)
         // 这一趟不要了：把 atlas 退回上一次保存的样子。
         // 不退回的话，这趟建的图会一直留在内存里，下一趟的回环检测还能匹配到它。
         val dropRun = {
@@ -2593,10 +2575,23 @@ class MainActivity : AppCompatActivity() {
                         if (name == null) {
                             willSave = false
                             dropRun()
+                            askKeepRun(trajBase)
                         } else {
-                            saveMapAs(copyRec.isChecked, name)
+                            val newBase = saveMapAs(name)
+                            if (newBase != null) {
+                                askKeepRun(newBase)
+                            } else {
+                                MaterialAlertDialogBuilder(this@MainActivity)
+                                    .setTitle("另存为失败")
+                                    .setMessage(copyError ?: "未知错误")
+                                    .setCancelable(false)
+                                    .setPositiveButton("好") { _, _ ->
+                                        dropRun()
+                                        askKeepRun(trajBase)
+                                    }
+                                    .show()
+                            }
                         }
-                        askKeepRun(trajBase)
                     }
                 }
                 .setNegativeButton("不保存", null)
@@ -2616,7 +2611,8 @@ class MainActivity : AppCompatActivity() {
                         sessionDir = target
                         startMapSave(File(target, target.name).absolutePath)
                     }
-                    askKeepRun(trajBase)
+                    // 改名后 curTrajBase 已指向新目录，必须传它而不是改名前的 trajBase。
+                    askKeepRun(curTrajBase ?: trajBase)
                 }
             }
                 .setNegativeButton("不保存", null)
@@ -2664,7 +2660,6 @@ class MainActivity : AppCompatActivity() {
             else it
         }
         curTrajBase = rebase(curTrajBase)
-        curRecDir = rebase(curRecDir)
         lastRunDir = rebase(lastRunDir)
     }
 
@@ -2683,39 +2678,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 另存：新开一个文件夹，把已经归档的图目录、还没归档的松轨迹拷过去，
-     * 当前这趟也算在新图里。录像只在勾了的时候带（见 [askMapSave]）。
+     * 另存：新开一个文件夹，只拷地图相关的小文件（session.json、map-*、traj/）。
+     * 录像按 id 软引用，不复制。成功切到新会话并返回新会话里的本趟 traj base；
+     * 失败时清理半截目标目录、保持原会话不变，返回 null（原因在 [copyError]）。
      */
-    private fun saveMapAs(copyRecordings: Boolean, name: String) {
-        val src = sessionDir ?: return
+    private fun saveMapAs(name: String): File? {
+        val src = sessionDir ?: return null
+        val oldBase = curTrajBase ?: return null
         val dst = newSessionDir(name)
-        File(src, "session.json").takeIf { it.isFile }
-            ?.copyTo(File(dst, "session.json"), overwrite = true)
-
-        src.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }
-            ?.forEach { copyTree(it, File(dst, it.name)) }
-        TrajectoryStore.trajDir(src).takeIf { it.isDirectory }
-            ?.let { copyTree(it, TrajectoryStore.trajDir(dst)) }
-        if (copyRecordings) {
-            TrajectoryStore.recDir(src).takeIf { it.isDirectory }
-                ?.let { copyTree(it, TrajectoryStore.recDir(dst)) }
+        try {
+            File(src, "session.json").takeIf { it.isFile }
+                ?.copyTo(File(dst, "session.json"), overwrite = true)
+            val mapDirs = src.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }
+                ?: throw IOException("无法列出目录：${src.absolutePath}")
+            mapDirs.forEach { copyTreeStrict(it, File(dst, it.name)) }
+            TrajectoryStore.trajDir(src).takeIf { it.isDirectory }
+                ?.let { copyTreeStrict(it, TrajectoryStore.trajDir(dst)) }
+        } catch (e: Exception) {
+            Log.e(TAG, "另存失败，清理目标目录：${dst.absolutePath}", e)
+            dst.deleteRecursively()
+            copyError = e.message ?: e.javaClass.simpleName
+            return null
         }
 
-        // 本趟文件路径已改变，指针需要同步更新。
-        curTrajBase?.let { base ->
-            curTrajBase = File(TrajectoryStore.trajDir(dst), base.name)
-        }
-
-        sessionDir = dst   // 之后这一趟的东西都算这张新图的
+        // 本趟轨迹已在新目录的 traj/ 里，指针跟着切过去；录像仍是同一批 id。
+        val base = File(TrajectoryStore.trajDir(dst), oldBase.name)
+        sessionDir = dst
+        curTrajBase = base
+        copyError = null
         Log.i(TAG, "另存为新图：${dst.absolutePath}")
         startMapSave(File(dst, dst.name).absolutePath)
+        return base
     }
 
-    private fun copyTree(src: File, dst: File) {
-        dst.mkdirs()
-        src.listFiles()?.forEach { f ->
-            if (f.isDirectory) copyTree(f, File(dst, f.name))
-            else f.copyTo(File(dst, f.name), overwrite = true)
+    /** 严格拷贝：建目录或列目录失败都抛出，不静默跳过。 */
+    private fun copyTreeStrict(src: File, dst: File) {
+        if (!dst.exists() && !dst.mkdirs()) throw IOException("无法创建目录：${dst.absolutePath}")
+        val children = src.listFiles() ?: throw IOException("无法列出目录：${src.absolutePath}")
+        for (f in children) {
+            val target = File(dst, f.name)
+            if (f.isDirectory) copyTreeStrict(f, target)
+            else f.copyTo(target, overwrite = true)
         }
     }
 
@@ -2729,19 +2732,19 @@ class MainActivity : AppCompatActivity() {
      * 丢弃本趟轨迹。录制过会话时再次确认是否保留录像。
      */
     private fun onDropTrajectory(base: File) {
-        val segs = sessionDirs(curRecDir).size
+        val segs = runRecIds.size
         if (segs == 0) {
             discardAll(base)
             return
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("这一趟录了 $segs 段会话")
+            .setTitle("这一趟录了 $segs 段录像")
             .setMessage(
                 "要保留吗？\n\n" +
-                    "「保留会话」只删掉本趟的轨迹和它的 json；" +
-                    "「全部删除」连录像一起删。\n\n${base.absolutePath}"
+                    "「保留录像」只删掉本趟的轨迹和它的 json；" +
+                    "「全部删除」连本趟新建的录像一起删（仍被其它地图引用的会保留）。\n\n${base.absolutePath}"
             )
-            .setPositiveButton("保留会话") { _, _ -> dropTrajectoryOnly(base) }
+            .setPositiveButton("保留录像") { _, _ -> dropTrajectoryOnly(base) }
             .setNegativeButton("全部删除") { _, _ -> discardAll(base) }
             .setOnCancelListener { dropTrajectoryOnly(base) }
             .show()
@@ -2750,37 +2753,53 @@ class MainActivity : AppCompatActivity() {
     /**
      * 返回本趟轨迹的实际位置，可能仍在 traj/，也可能已归档到 map-<id>/。
      * 存图可能早于是否保留的选择完成，因此需要同时检查两处。
+     * 只有 base 在当前会话下才去找归档文件，防止拿旧会话的 base 误删。
      */
     private fun runTrajFile(base: File, ext: String): File {
         val direct = File("${base}$ext")
         if (direct.isFile) return direct
         val session = sessionDir
-        if (session != null && runMapId >= 0) {
+        if (session != null && runMapId >= 0 &&
+            base.absolutePath.startsWith(session.absolutePath + File.separator)
+        ) {
             val archived = File(TrajectoryStore.mapDir(session, runMapId), base.name + ext)
             if (archived.isFile) return archived
         }
         return direct
     }
 
-    /** 只删除本趟轨迹和元信息，保留录像。 */
+    /** 只删除本趟轨迹和元信息，录像留在录像库。 */
     private fun dropTrajectoryOnly(base: File) {
         runTrajFile(base, ".txt").delete()
         runTrajFile(base, ".json").delete()
-        lastRunDir = curRecDir
-        Log.i(TAG, "丢掉轨迹、保留会话：${base.absolutePath}")
+        lastRunDir = if (runRecIds.isNotEmpty()) RecordingStore.root(this) else null
+        Log.i(TAG, "丢掉轨迹、保留录像：${base.absolutePath}")
         render()
     }
 
     /**
-     * 丢弃整趟数据：删除轨迹和录像。
+     * 丢弃本趟轨迹，并删掉本趟新建、且没有其它地图引用的录像。
      * 不能删除整个会话目录，其中可能包含其他趟的数据。
      */
     private fun discardAll(base: File) {
         Log.i(TAG, "丢弃这一趟：${base.absolutePath}")
         runTrajFile(base, ".txt").delete()
         runTrajFile(base, ".json").delete()
-        curRecDir?.deleteRecursively()
-        curRecDir = null
+
+        // 先删轨迹 json 再查引用；被他处引用的录像保留在录像库。
+        val kept = ArrayList<String>()
+        for (id in runRecIds) {
+            if (RecordingStore.referencedBy(this, id)) {
+                kept += id
+            } else {
+                RecordingStore.delete(this, id)
+            }
+        }
+        runRecIds.clear()
+        if (kept.isNotEmpty()) {
+            Log.i(TAG, "录像仍被其它地图引用，保留：$kept")
+            uiMessage = "录像仍被其它地图引用，已保留在录像库"
+        }
         lastRunDir = null
         render()
     }
@@ -2797,7 +2816,8 @@ class MainActivity : AppCompatActivity() {
                 {
                   "created": "${nowStamp()}",
                   "map_source": "${jsonEsc(mapSourceLabel())}",
-                  "sessions": ${sessionDirs(curRecDir).size},
+                  "sessions": ${runRecIds.size},
+                  "recordings": ${runRecIds.joinToString(", ", "[", "]") { "\"${jsonEsc(it)}\"" }},
                   "traj_points": ${SlamBridge.nativeTrajSize()},
                   "map_resets": ${SlamBridge.nativeResetCount()},
                   "map_id": $runMapId,
