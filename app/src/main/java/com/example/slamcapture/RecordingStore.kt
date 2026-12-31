@@ -184,6 +184,43 @@ object RecordingStore {
         return out
     }
 
+    /** 列表 / 详情页展示用的来源标签。 */
+    fun sourceLabel(source: String): String = when (source.lowercase(Locale.US)) {
+        "slam" -> "SLAM 内"
+        "capture" -> "录制页"
+        else -> "未知来源"
+    }
+
+    /** 按 id 取一条录像的元信息；目录不存在返回 null。 */
+    fun infoOf(ctx: Context, id: String): RecordingInfo? =
+        find(ctx, id)?.let { info(it) }
+
+    /** 一帧相机图像的时间戳与 PNG 文件。 */
+    class FrameRef(val tsNs: Long, val file: File)
+
+    /** 解析 cam0/data.csv，返回按时间戳升序、且图片文件实际存在的帧。 */
+    fun loadFrames(dir: File): List<FrameRef> {
+        val csv = File(dir, "cam0/data.csv")
+        val dataDir = File(dir, "cam0/data")
+        val out = ArrayList<FrameRef>()
+        try {
+            csv.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val comma = line.indexOf(',')
+                    if (comma <= 0) continue
+                    val ts = line.substring(0, comma).toLongOrNull() ?: continue
+                    val f = File(dataDir, line.substring(comma + 1).trim())
+                    if (f.isFile) out.add(FrameRef(ts, f))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "读取相机帧列表失败：${csv.absolutePath}", e)
+        }
+        out.sortBy { it.tsNs }
+        return out
+    }
+
     /** 一张地图目录里所有 run json 引用的录像 id（去重、保持出现顺序）。 */
     fun mapRecordingIds(mapDir: File): List<String> {
         if (!mapDir.isDirectory) return emptyList()

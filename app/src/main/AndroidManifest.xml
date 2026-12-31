@@ -72,6 +72,13 @@
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <!-- 录像查看器：逐帧 / 1× 播放 / 元数据。 -->
+        <activity
+            android:name=".RecordingDetailActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <!-- IMU 噪声标定：不碰相机，只收 IMU。configChanges 是为了录制中转动屏幕
              不会重建 Activity —— 数据只在内存里，重建就全丢了。 -->
         <activity

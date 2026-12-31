@@ -197,11 +197,7 @@ class RecordingListActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun sourceLabel(source: String): String = when (source.lowercase(Locale.US)) {
-        "slam" -> "SLAM 内"
-        "capture" -> "录制页"
-        else -> "未知来源"
-    }
+    private fun sourceLabel(source: String): String = RecordingStore.sourceLabel(source)
 
     private fun timeLabel(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))
@@ -267,10 +263,10 @@ class RecordingListActivity : AppCompatActivity() {
         }
     }
 
-    /** 查看器接口：阶段 3 在这里打开逐帧 / 播放页，现在只提示。 */
+    /** 进入查看器：逐帧 / 1× 播放 / 元数据。 */
     private fun openDetail(info: RecordingStore.RecordingInfo) {
-        Log.i(TAG, "查看录像 ${info.id}（查看器未实现）")
-        Toast.makeText(this, "查看功能暂未开放，当前长按可导出或删除", Toast.LENGTH_SHORT).show()
+        Log.i(TAG, "查看录像 ${info.id}")
+        startActivity(RecordingDetailActivity.intent(this, info.id))
     }
 
     private fun showActions(info: RecordingStore.RecordingInfo) {
