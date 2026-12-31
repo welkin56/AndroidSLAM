@@ -35,8 +35,9 @@ class ImuCollector(private val context: Context) {
     }
 
     /**
-     * 传感器当前是否在出数：最近 [STALE_NS] 内收到过样本。
+     * 传感器当前是否在出数：加速度计与陀螺仪最近 [STALE_NS] 内都收到过样本。
      *
+     * 两路都要新鲜：配对与落盘由陀螺仪回调驱动，只有加速度计时不能算就绪。
      * 这是实时状态，不是历史标记。[detach] 后仍为 true，传感器停止出数后自动变为 false。
      * 它只表示传感器活着，不表示这一段已经写入文件；后者看 [SessionWriter.firstImuTsNs]。
      *
@@ -44,12 +45,15 @@ class ImuCollector(private val context: Context) {
      */
     val ready: Boolean
         get() {
-            val last = lastSampleNs.get()
-            return last != 0L && SystemClock.elapsedRealtimeNanos() - last < STALE_NS
+            val now = SystemClock.elapsedRealtimeNanos()
+            val a = lastAccelNs.get()
+            val g = lastGyroNs.get()
+            return a != 0L && g != 0L && now - a < STALE_NS && now - g < STALE_NS
         }
 
-    /** 最近一次样本的 [SensorEvent.timestamp]；0 表示从未出数。 */
-    private val lastSampleNs = AtomicLong(0L)
+    /** 最近一次加速度计 / 陀螺仪样本的 [SensorEvent.timestamp]；0 表示从未出数。 */
+    private val lastAccelNs = AtomicLong(0L)
+    private val lastGyroNs = AtomicLong(0L)
 
     /** 是否已经 [start] 过。每个实例只能用一次，防止重复注册监听器。 */
     private val started = AtomicBoolean(false)
@@ -90,7 +94,7 @@ class ImuCollector(private val context: Context) {
             )
 
             // 首次出数时记录冷启动耗时。
-            if (lastSampleNs.getAndSet(event.timestamp) == 0L) {
+            if (lastAccelNs.getAndSet(event.timestamp) == 0L) {
                 val t0 = registeredAtNs
                 val ms = if (t0 > 0) (event.timestamp - t0) / 1_000_000 else -1
                 Log.i(TAG, "IMU 已出数，冷启动耗时 $ms ms")
@@ -102,6 +106,10 @@ class ImuCollector(private val context: Context) {
     private val gyroListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             if (event.values.size < 3) return
+            // 先记存活时间戳：准备阶段还没挂 writer / onSample，下面会提前返回。
+            if (lastGyroNs.getAndSet(event.timestamp) == 0L) {
+                Log.i(TAG, "陀螺仪已出数")
+            }
             val n = newestAccel ?: return            // 还没有加速度样本
             val w = writer
             val cb = onSample
@@ -152,13 +160,24 @@ class ImuCollector(private val context: Context) {
         // SENSOR_DELAY_FASTEST 不限速，并使用后台线程 handler。
         // Android 12 起高速采样需要 HIGH_SAMPLING_RATE_SENSORS 权限；
         // 拿不到时退到 200 Hz。
+        register(accelListener, accel, "加速度计", handler)
+        register(gyroListener, gyro, "陀螺仪", handler)
+    }
+
+    /** 注册一路传感器；高速率注册失败或没权限时退到 200 Hz，并检查返回值。 */
+    private fun register(listener: SensorEventListener, sensor: Sensor, name: String, handler: Handler) {
         try {
-            sm.registerListener(accelListener, accel, SensorManager.SENSOR_DELAY_FASTEST, handler)
-            sm.registerListener(gyroListener, gyro, SensorManager.SENSOR_DELAY_FASTEST, handler)
+            if (sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_FASTEST, handler)) return
+            Log.w(TAG, "$name 高速采样注册失败，退到 200Hz 运行")
         } catch (e: SecurityException) {
-            Log.w(TAG, "拿不到高速采样权限，退到 200Hz 运行", e)
-            sm.registerListener(accelListener, accel, 5000, handler)  // 5000 微秒 = 200Hz
-            sm.registerListener(gyroListener, gyro, 5000, handler)
+            Log.w(TAG, "$name 拿不到高速采样权限，退到 200Hz 运行", e)
+        }
+        try {
+            if (!sm.registerListener(listener, sensor, 5000, handler)) {  // 5000 微秒 = 200Hz
+                Log.e(TAG, "$name 注册失败")
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "$name 注册失败", e)
         }
     }
 

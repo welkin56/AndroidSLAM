@@ -725,6 +725,9 @@ void pushImu(long long tsNs, float wx, float wy, float wz,
     e.imus.push_back(Imu{tsNs, wx, wy, wz, ax, ay, az});
 }
 
+/** 内参已更新：让投影缓存下次 getPinned 时重新读取（定义在 getPinned 附近）。 */
+void invalidateProjectionIntrinsics();
+
 void setIntrinsics(float fx, float fy, float cx, float cy,
                    float k1, float k2, float p1, float p2) {
     Engine& e = engine();
@@ -742,6 +745,7 @@ void setIntrinsics(float fx, float fy, float cx, float cy,
     }
     sys->SetCameraIntrinsics(fx, fy, cx, cy, k1, k2, p1, p2);
     updateIntrinsics(fx, fy, cx, cy);
+    invalidateProjectionIntrinsics();
     printf("[M5] 内参注入 fx=%.3f fy=%.3f cx=%.3f cy=%.3f k1=%.5f k2=%.5f\n",
            fx, fy, cx, cy, k1, k2);
     fflush(stdout);
@@ -947,7 +951,7 @@ constexpr float kNearZ = 0.02f;
 /** 像素夹取范围；贴近相机平面的点会得到极大值。 */
 constexpr float kProjClamp = 20000.f;
 
-/** 内参，首次 getPinned 时读取；只在主线程使用。 */
+/** 内参，首次 getPinned 时读取；同一进程切到内参不同的地图时由 setIntrinsics 置为失效。 */
 struct Intr {
     float fx = 0, fy = 0, cx = 0, cy = 0;
     bool ok = false;
@@ -1075,6 +1079,8 @@ void logSegments(Engine& e, long long now) {
 
 }  // namespace
 
+void invalidateProjectionIntrinsics() { gIntr.ok = false; }
+
 bool addPinned(int snapTo) {
     Engine& e = engine();
     std::lock_guard<std::mutex> lk(e.measureMutex);
@@ -1187,7 +1193,14 @@ int getPinned(float* out, int cap) {
     if (out == nullptr) return 0;
     Engine& e = engine();
 
-    if (!gIntr.ok) gIntr.ok = cameraIntrinsics(&gIntr.fx, &gIntr.fy, &gIntr.cx, &gIntr.cy);
+    if (!gIntr.ok) {
+        gIntr.ok = cameraIntrinsics(&gIntr.fx, &gIntr.fy, &gIntr.cx, &gIntr.cy);
+        if (gIntr.ok) {
+            printf("[M6] 投影内参 fx=%.3f fy=%.3f cx=%.3f cy=%.3f\n",
+                   gIntr.fx, gIntr.fy, gIntr.cx, gIntr.cy);
+            fflush(stdout);
+        }
+    }
 
     // poseMutex 和 measureMutex 不嵌套：先拷贝位姿并释放锁，再获取测量锁。
     // 必须使用 t_cw（Tcw）；误用 pose（Twc）会让所有点的 z 为负。
