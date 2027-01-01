@@ -133,7 +133,7 @@ object RecordingStore {
             imuGapOver5ms = meta?.optLong("imu_gap_over_5ms", 0L) ?: 0L,
             imuMaxGapMs = (meta?.optLong("imu_max_pair_gap_ns", 0L) ?: 0L) / 1e6,
             forced = meta?.optBoolean("forced", false) ?: false,
-            sizeBytes = dirSize(dir),
+            sizeBytes = meta?.optLong("size_bytes", 0L)?.takeIf { it > 0L } ?: dirSizeCached(dir),
         )
     }
 
@@ -157,6 +157,12 @@ object RecordingStore {
     }
 
     private fun dirSize(dir: File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    /** 老录像的 meta 没有 size_bytes，退回遍历目录；结果缓存，避免每次刷新都重扫。 */
+    private val sizeCache = HashMap<String, Long>()
+    private fun dirSizeCached(dir: File): Long = synchronized(sizeCache) {
+        sizeCache.getOrPut(dir.absolutePath) { dirSize(dir) }
+    }
 
     /** 引用这个录像的地图目录名（用于删除前提示）。 */
     fun referencingMaps(ctx: Context, id: String): List<String> {

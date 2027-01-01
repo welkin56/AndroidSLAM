@@ -239,6 +239,9 @@ class SessionWriter(val sessionDir: File) {
         // 写入元数据
         try {
             val elapsedS = (System.nanoTime() - startedAtNs) / 1e9
+            // 列表页不必每次遍历目录算大小：这里在落盘线程里统计一次（不含即将写的 meta.json 自身）。
+            var sizeBytes = 0L
+            sessionDir.walkTopDown().filter { it.isFile }.forEach { sizeBytes += it.length() }
             // 内参用 JSONObject 拼，避免手写引号出错。
             val c = calib
             val calibJson = if (c == null) "null" else org.json.JSONObject()
@@ -254,6 +257,7 @@ class SessionWriter(val sessionDir: File) {
                 {
                   "source": "$source",
                   "duration_s": $elapsedS,
+                  "size_bytes": $sizeBytes,
                   "forced": $forced,
                   "with_slam": $withSlam,
                   "first_frame_ts_ns": $firstFrameTsNs,
