@@ -427,14 +427,14 @@ class MainActivity : AppCompatActivity() {
     /** nativeDisplayTransforms 的缓冲，每条 9 个 float。 */
     private val histTfBuf = FloatArray(9 * kDisplayTfMax)
 
-    /** 读取单条轨迹的缓冲，3 × kHistoryMaxPts。 */
-    private val histPtsBuf = FloatArray(3 * kHistoryMaxPts)
-
     /** 当前图中存在的全部轨迹，包括隐藏的。 */
     private var histEntries: List<TraceEntry> = emptyList()
 
     /** 上次重建的上下文；未变化时不访问磁盘。 */
     private var histCtx = ""
+
+    /** 每次重建递增；后台读完回来时代号不一致就丢弃。 */
+    private var histGen = 0
 
     /** 下次需要重建的标记。 */
     private var histDirty = true
@@ -1874,22 +1874,34 @@ class MainActivity : AppCompatActivity() {
 
         if (!swHistory.isChecked || mapWrap.visibility != View.VISIBLE) {
             histShown = 0
+            histGen++
             mapView.clearHistory()
             return
         }
 
-        val traces = ArrayList<FloatArray>()
-        for (e in histEntries) {
-            if (e.file.absolutePath in histHidden) continue
-            val n = SlamBridge.nativeReadTrajFile(
-                e.file.absolutePath,
-                e.tf[1], e.tf[2], e.tf[3], e.tf[4], e.tf[5], e.tf[6], e.tf[7], e.tf[8],
-                histPtsBuf)
-            if (n > 0) traces += histPtsBuf.copyOf(n * 3)
-        }
-        // 单点轨迹无法绘制（MapView 至少需要 2 点），不计入提示判据。
-        histShown = traces.count { it.size >= 6 }
-        mapView.setHistory(traces)
+        // 读文件 + 变换放后台：历史轨迹可能很多条、文件很长，别卡主线程。
+        // 每次重建递增代号，回来时代号不一致就丢弃旧结果。
+        val gen = ++histGen
+        val todo = histEntries.filter { it.file.absolutePath !in histHidden }
+        Thread({
+            val traces = ArrayList<FloatArray>()
+            val buf = FloatArray(3 * kHistoryMaxPts)
+            for (e in todo) {
+                val n = SlamBridge.nativeReadTrajFile(
+                    e.file.absolutePath,
+                    e.tf[1], e.tf[2], e.tf[3], e.tf[4], e.tf[5], e.tf[6], e.tf[7], e.tf[8],
+                    buf)
+                if (n > 0) traces += buf.copyOf(n * 3)
+            }
+            // 单点轨迹无法绘制（MapView 至少需要 2 点），不计入提示判据。
+            val shown = traces.count { it.size >= 6 }
+            uiHandler.post {
+                if (gen != histGen || isFinishing || isDestroyed) return@post
+                histShown = shown
+                mapView.setHistory(traces)
+                refreshMap()
+            }
+        }, "hist-read").start()
     }
 
     /** 管理当前图的已归档轨迹：显示、隐藏、删除。 */
