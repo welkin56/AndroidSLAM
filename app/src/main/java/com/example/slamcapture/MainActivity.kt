@@ -1209,9 +1209,12 @@ class MainActivity : AppCompatActivity() {
         imu?.detach()
         val w = writer
         writer = null
-        w?.stop()
+        // 收尾要等落盘线程排空队列，放后台等；界面立即恢复。
         if (w != null) {
-            Log.i(TAG, "停止录制  相机 ${w.framesWritten.get()} 帧 / IMU ${w.imuWritten.get()} 条")
+            val ww = w
+            ww.stopAsync {
+                Log.i(TAG, "停止录制  相机 ${ww.framesWritten.get()} 帧 / IMU ${ww.imuWritten.get()} 条")
+            }
         }
         render()
     }

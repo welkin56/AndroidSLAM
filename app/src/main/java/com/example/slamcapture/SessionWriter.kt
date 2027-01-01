@@ -279,6 +279,24 @@ class SessionWriter(val sessionDir: File) {
         }
     }
 
+    /** 通知落盘线程收尾并在后台等它结束；[onClosed] 在等待线程上回调，不阻塞调用方。 */
+    fun stopAsync(onClosed: (() -> Unit)? = null) {
+        running = false
+        val t = thread
+        if (t == null) {
+            onClosed?.invoke()
+            return
+        }
+        Thread({
+            try {
+                t.join(5000)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            onClosed?.invoke()
+        }, "session-close").start()
+    }
+
     fun stop() {
         running = false
         thread?.join(5000)
