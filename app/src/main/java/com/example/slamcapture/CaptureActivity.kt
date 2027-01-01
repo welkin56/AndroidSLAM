@@ -261,6 +261,8 @@ class CaptureActivity : AppCompatActivity() {
         w.start()
         if (w.ioError != null) {
             Log.e(TAG, "建 session 文件失败：${w.ioError}")
+            // 失败时只留下空的 cam0/imu0 目录，删掉，免得录像库多出一条 0 帧记录。
+            dir.deleteRecursively()
             uiMessage = "无法创建输出文件：${w.ioError}\n$dir"
             render()
             return
