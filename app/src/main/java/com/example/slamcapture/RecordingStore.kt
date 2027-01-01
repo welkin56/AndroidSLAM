@@ -73,30 +73,7 @@ object RecordingStore {
     }
 
     /** 是否还有地图目录里的 run json 引用这个 id（用于判断删除录像时会不会变成野引用）。 */
-    fun referencedBy(ctx: Context, id: String): Boolean {
-        val ext = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-        val maps = File(ext, "maps")
-        val mapsDirs = maps.listFiles { f -> f.isDirectory } ?: return false
-        val needle = "\"$id\""
-
-        for (m in mapsDirs) {
-            val files = ArrayList<File>()
-            m.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }?.forEach { d ->
-                d.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.let { files.addAll(it) }
-            }
-            File(m, "traj").listFiles { f -> f.isFile && f.name.endsWith(".json") }
-                ?.let { files.addAll(it) }
-            for (f in files) {
-                val text = try {
-                    f.readText()
-                } catch (_: Exception) {
-                    continue
-                }
-                if (text.contains(needle)) return true
-            }
-        }
-        return false
-    }
+    fun referencedBy(ctx: Context, id: String): Boolean = referencingMaps(ctx, id).isNotEmpty()
 
     /** 录像列表里一行所需的全部信息；字段缺失（老录像、坏 meta）时取 0/空。 */
     data class RecordingInfo(
@@ -177,30 +154,12 @@ object RecordingStore {
         sizeCache.getOrPut(dir.absolutePath) { dirSize(dir) }
     }
 
-    /** 引用这个录像的地图目录名（用于删除前提示）。 */
+    /** 引用这个录像的地图目录名（用于删除前提示）。按 run json 的 recordings 数组判断，不靠文本包含。 */
     fun referencingMaps(ctx: Context, id: String): List<String> {
         val ext = ctx.getExternalFilesDir(null) ?: ctx.filesDir
         val maps = File(ext, "maps")
         val mapsDirs = maps.listFiles { f -> f.isDirectory } ?: return emptyList()
-        val needle = "\"$id\""
-        val out = ArrayList<String>()
-        for (m in mapsDirs) {
-            val files = ArrayList<File>()
-            m.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }?.forEach { d ->
-                d.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.let { files.addAll(it) }
-            }
-            File(m, "traj").listFiles { f -> f.isFile && f.name.endsWith(".json") }
-                ?.let { files.addAll(it) }
-            val hit = files.any { f ->
-                try {
-                    f.readText().contains(needle)
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            if (hit) out.add(m.name)
-        }
-        return out
+        return mapsDirs.filter { mapRecordingIds(it).contains(id) }.map { it.name }
     }
 
     /** 列表 / 详情页展示用的来源标签。 */
