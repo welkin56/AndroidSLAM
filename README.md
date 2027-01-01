@@ -25,6 +25,7 @@ Android 上的单目惯性 SLAM 实时测距 App。
 | **相机内参标定** | 9 步引导（5 正对 + 4 倾斜 30°），按对焦屈光度存成档位表，运行时插值注入 |
 | **IMU 噪声标定** | Allan 方差，产出 `phone.yaml` 里的噪声参数 |
 | **采集与复现** | 相机 + IMU 双流落盘，零丢帧；同一份数据可在 PC 上用 ORB-SLAM3 重跑对照 |
+| **录像库与查看** | 录制页与 SLAM 内录制的录像统一存进录像库，可按来源筛选、按时间排序；逐帧浏览、播放、查看元数据与内参，长按导出 zip 分享或删除 |
 
 ## 现状
 
@@ -133,7 +134,11 @@ app/src/main/cpp/
   thirdparty/          ORB-SLAM3 / DBoW2 / Sophus / g2o（含 fork 改动清单）
 
 app/src/main/java/com/example/slamcapture/
+  EntryActivity.kt     入口页：地图、录像、录像库、标定入口
   MainActivity.kt      主界面与状态机
+  RecordingStore.kt    录像库：存储、列表、引用判断与旧数据迁移
+  RecordingListActivity.kt    录像库列表（筛选、排序、导出、删除）
+  RecordingDetailActivity.kt  录像查看器（逐帧、1× 播放、元数据）
   CalibActivity.kt     标定流程
   CalibGuide.kt        9 步引导的几何判据
   PreviewView.kt       预览与叠加层
