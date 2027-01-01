@@ -22,8 +22,8 @@ android {
         applicationId = "com.example.slamcapture"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.1.1"
 
         ndk {
             abiFilters += "arm64-v8a"    // 只打 64 位 ARM：APK 减半，也避免 ABI 混装
