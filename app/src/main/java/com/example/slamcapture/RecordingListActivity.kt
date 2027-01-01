@@ -352,7 +352,7 @@ class RecordingListActivity : AppCompatActivity() {
             .setMessage(msg)
             .setPositiveButton("删除") { _, _ ->
                 val ok = RecordingStore.delete(this, info.id)
-                Log.i(TAG, "删除录像 ${info.id}：${if (ok) "成功" else "失败"}（引用地图 ${refs.size} 张）")
+                Log.i(TAG, "删除录像 ${info.id}：${if (ok) "已转入后台删除" else "目录不存在"}（引用地图 ${refs.size} 张）")
                 if (!ok) Toast.makeText(this, "删除失败，详情见日志", Toast.LENGTH_LONG).show()
                 reload()
             }
