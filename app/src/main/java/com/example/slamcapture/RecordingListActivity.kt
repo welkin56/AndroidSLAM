@@ -240,6 +240,7 @@ class RecordingListActivity : AppCompatActivity() {
             val warnTv = v.findViewById<TextView>(R.id.tvRecWarn)
             val warns = ArrayList<String>()
             if (info.framesDropped > 0) warns.add("掉帧 ${info.framesDropped}")
+            if (info.framesFailed > 0) warns.add("编码失败 ${info.framesFailed}")
             if (info.imuDropped > 0) warns.add("IMU 丢 ${info.imuDropped}")
             if (info.imuGapOver5ms > 0) {
                 warns.add(

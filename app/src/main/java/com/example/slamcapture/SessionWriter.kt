@@ -264,6 +264,7 @@ class SessionWriter(val sessionDir: File) {
                   "first_imu_ts_ns": $firstImuTsNs,
                   "frames_written": ${framesWritten.get()},
                   "frames_dropped": ${framesDropped.get()},
+                  "frames_failed": ${framesFailed.get()},
                   "imu_written": ${imuWritten.get()},
                   "imu_dropped": ${imuDropped.get()},
                   "imu_max_pair_gap_ns": ${imuMaxPairGapNs.get()},

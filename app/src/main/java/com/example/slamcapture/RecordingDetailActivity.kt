@@ -176,6 +176,7 @@ class RecordingDetailActivity : AppCompatActivity() {
         }
         val warns = ArrayList<String>()
         if (i.framesDropped > 0) warns.add("掉帧 ${i.framesDropped}")
+        if (i.framesFailed > 0) warns.add("编码失败 ${i.framesFailed}")
         if (i.imuDropped > 0) warns.add("IMU 丢 ${i.imuDropped}")
         if (i.imuGapOver5ms > 0) {
             warns.add("IMU 配对 >5ms ${i.imuGapOver5ms} 次（最大 %.1f ms）".format(Locale.US, i.imuMaxGapMs))
