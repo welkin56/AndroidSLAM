@@ -7,6 +7,16 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 
 ---
 
+## 2027-01
+
+- [2027-01-01 代码审查问题修复（#1~#6）](2027-01-01-review-fixes-1-6.md)
+  —— meta 记 `size_bytes`（老录像缓存兜底）；删除录像 rename `.deleting` + 后台删并在启动清理；
+  查看器解码改为只保留最新一帧；另存后同步 `mapFile`/intent/InstanceState；`SessionWriter`
+  新增 `stopAsync`，剪掉两处主线程 join；标定与地图内参改 tmp+fsync+rename 原子写。
+  **真机最小路径验证通过（#6 未单独测）**。
+
+---
+
 ## 2026-12
 
 - [2026-12-31 录像查看器（阶段 3）：逐帧 / 1× 播放 / 元数据](2026-12-31-recording-viewer.md)
