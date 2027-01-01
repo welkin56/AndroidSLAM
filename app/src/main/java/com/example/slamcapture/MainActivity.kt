@@ -58,6 +58,9 @@ class MainActivity : AppCompatActivity() {
         /** 入口页选中的已保存地图绝对路径；没有该 extra 表示新建地图。 */
         const val EXTRA_MAP_FILE = "map_file"
 
+        /** 另存为会改 mapFile，重建 Activity 时用这个状态键盖过旧的 intent extra。 */
+        private const val STATE_MAP_FILE = "state_map_file"
+
         private const val VOCAB_NAME = "ORBvoc.txt"
         private const val SETTINGS_NAME = "phone.yaml"
 
@@ -712,7 +715,8 @@ class MainActivity : AppCompatActivity() {
         // 叠加层随画面帧更新，不随 ticker 更新。
         preview.overlaySupplier = { if (swMeasure.isChecked) buildOverlay() else null }
 
-        mapFile = intent.getStringExtra(EXTRA_MAP_FILE)
+        mapFile = savedInstanceState?.getString(STATE_MAP_FILE)
+            ?: intent.getStringExtra(EXTRA_MAP_FILE)
         Log.i(TAG, "地图来源：" + (mapFile ?: "新建地图"))
         // 载入地图时，会话目录取 .osa 的父目录，这样未启动 SLAM 也能管理历史轨迹。
         mapFile?.let { f ->
@@ -742,6 +746,11 @@ class MainActivity : AppCompatActivity() {
         if (slamState == SLAM_LOADING || atlasSwitch) uiQueueTicker()
 
         render()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        mapFile?.let { outState.putString(STATE_MAP_FILE, it) }
     }
 
     override fun onStop() {
@@ -2738,6 +2747,9 @@ class MainActivity : AppCompatActivity() {
         val base = File(TrajectoryStore.trajDir(dst), oldBase.name)
         sessionDir = dst
         curTrajBase = base
+        // 另存后当前地图就是新的 .osa；不改的话内参来源、地图标签和进程恢复都还指着旧图。
+        mapFile = File(dst, dst.name + ".osa").absolutePath
+        intent.putExtra(EXTRA_MAP_FILE, mapFile)
         copyError = null
         Log.i(TAG, "另存为新图：${dst.absolutePath}")
         startMapSave(File(dst, dst.name).absolutePath)
