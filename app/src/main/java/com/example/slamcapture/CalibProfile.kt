@@ -7,6 +7,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,6 +92,30 @@ object CalibStore {
     fun dir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, DIR)
     fun file(ctx: Context): File = File(dir(ctx), FILE)
 
+    /** 写配置文本：同目录 .tmp + fsync 后 rename 覆盖，避免崩在写盘中途留下半截 JSON。 */
+    private fun writeAtomic(f: File, text: String): Boolean {
+        val dir = f.parentFile ?: return false
+        dir.mkdirs()
+        val tmp = File(dir, f.name + ".tmp")
+        return try {
+            FileOutputStream(tmp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (tmp.renameTo(f)) {
+                true
+            } else {
+                Log.e(TAG, "改名失败：${tmp.absolutePath} → ${f.absolutePath}")
+                tmp.delete()
+                false
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "写文件失败：${f.absolutePath}", e)
+            tmp.delete()
+            false
+        }
+    }
+
     // ---------------- 读写 ----------------
 
     fun load(ctx: Context): CalibProfile? {
@@ -132,7 +157,7 @@ object CalibStore {
                 .put("rows", arr)
             // 没标过就整键不写：让「没有」和「标过」在磁盘上可区分。
             p.imuNoise?.let { o.put("imu_noise", noiseToJson(it)) }
-            f.writeText(o.toString(2))
+            if (!writeAtomic(f, o.toString(2))) return false
             Log.i(TAG, "写入 profile：${f.absolutePath}（${p.rows.size} 行）")
             true
         } catch (e: Exception) {
@@ -315,7 +340,7 @@ object CalibStore {
                     .put("camera_id", cameraId)
                     .put("recorded", stamp())
             )
-            f.writeText(o.toString(2))
+            if (!writeAtomic(f, o.toString(2))) return false
             Log.i(TAG, "地图内参已记录：%s fx=%.3f".format(f.absolutePath, row.fx))
             true
         } catch (e: Exception) {
