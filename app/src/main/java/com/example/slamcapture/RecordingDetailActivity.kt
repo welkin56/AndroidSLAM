@@ -67,7 +67,14 @@ class RecordingDetailActivity : AppCompatActivity() {
     private var metaRaw: String? = null
 
     private var frameIndex = 0
+
+    /** 最新一次解码请求的代号；worker 结果回来时代号不一致就丢弃。 */
+    @Volatile
     private var decodeGen = 0
+    private val decodeLock = Any()
+    private var decodeWanted: RecordingStore.FrameRef? = null
+    private var decodeWantedGen = 0
+    private var decodeLoopRunning = false
 
     private var playing = false
     private var playBaseFrame = 0
@@ -169,6 +176,7 @@ class RecordingDetailActivity : AppCompatActivity() {
         }
         val warns = ArrayList<String>()
         if (i.framesDropped > 0) warns.add("掉帧 ${i.framesDropped}")
+        if (i.framesFailed > 0) warns.add("编码失败 ${i.framesFailed}")
         if (i.imuDropped > 0) warns.add("IMU 丢 ${i.imuDropped}")
         if (i.imuGapOver5ms > 0) {
             warns.add("IMU 配对 >5ms ${i.imuGapOver5ms} 次（最大 %.1f ms）".format(Locale.US, i.imuMaxGapMs))
@@ -212,15 +220,50 @@ class RecordingDetailActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * 只保留最新一帧的请求：worker 一次解一帧，解完再看有没有更新的请求。
+     * 拖动进度条 / 播放跳帧再快也不会在队列里堆过期解码任务。
+     */
     private fun requestDecode(ref: RecordingStore.FrameRef) {
         val gen = ++decodeGen
-        val exec = ioExecutor ?: return
-        exec.execute {
+        var start = false
+        synchronized(decodeLock) {
+            decodeWanted = ref
+            decodeWantedGen = gen
+            if (!decodeLoopRunning) {
+                decodeLoopRunning = true
+                start = true
+            }
+        }
+        if (!start) return
+        val exec = ioExecutor
+        if (exec == null) {
+            synchronized(decodeLock) { decodeLoopRunning = false }
+            return
+        }
+        exec.execute(::decodeLoop)
+    }
+
+    private fun decodeLoop() {
+        while (true) {
+            val ref: RecordingStore.FrameRef
+            val gen: Int
+            synchronized(decodeLock) {
+                val r = decodeWanted
+                if (r == null) {
+                    decodeLoopRunning = false
+                    return
+                }
+                ref = r
+                gen = decodeWantedGen
+                decodeWanted = null
+            }
             val bmp = try {
                 BitmapFactory.decodeFile(ref.file.absolutePath, bmpOptions)
             } catch (_: Exception) {
                 null
             }
+            if (gen != decodeGen) continue   // 已有更新请求，这张不用回传
             mainHandler.post {
                 if (gen != decodeGen || isFinishing || isDestroyed) return@post
                 ivFrame.setImageBitmap(bmp)

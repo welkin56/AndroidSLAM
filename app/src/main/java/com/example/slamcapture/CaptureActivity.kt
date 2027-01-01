@@ -261,6 +261,8 @@ class CaptureActivity : AppCompatActivity() {
         w.start()
         if (w.ioError != null) {
             Log.e(TAG, "建 session 文件失败：${w.ioError}")
+            // 失败时只留下空的 cam0/imu0 目录，删掉，免得录像库多出一条 0 帧记录。
+            dir.deleteRecursively()
             uiMessage = "无法创建输出文件：${w.ioError}\n$dir"
             render()
             return
@@ -289,31 +291,41 @@ class CaptureActivity : AppCompatActivity() {
 
         val w = writer
         writer = null
-        w?.stop()
-
         if (w == null) {
             render()
             return
         }
-
-        if (w.framesWritten.get() == 0L) {
-            // 保留目录便于排查一帧都没写入的情况。
-            Log.e(TAG, "这一段一帧都没落盘（时间戳对不上或写盘失败），目录保留：" + w.sessionDir)
-        }
-        Log.i(TAG, "结束录制  相机 ${w.framesWritten.get()} 帧 / IMU ${w.imuWritten.get()} 条"
-            + "  首帧=${w.firstFrameTsNs} 首IMU=${w.firstImuTsNs}")
-
-        if (!discard) {
-            lastSessionDir = w.sessionDir
-        } else if (w.threadAlive) {
-            // writer 线程仍在运行，删除会与写入并发，因此保留目录。
-            Log.e(TAG, "writer 线程未退出，放弃删除：${w.sessionDir}")
-            lastSessionDir = w.sessionDir
-        } else {
-            discardDir(w.sessionDir)
-            lastSessionDir = null
-        }
+        // 收尾要等落盘线程排空队列，放后台等；界面先回到 ARMED。
+        w.stopAsync { finishRecording(w, discard) }
         render()
+    }
+
+    /** 落盘线程关闭后的善后；回调来自等待线程，切回主线程改界面。 */
+    private fun finishRecording(w: SessionWriter, discard: Boolean) {
+        uiHandler.post {
+            if (w.framesWritten.get() == 0L) {
+                // 保留目录便于排查一帧都没写入的情况。
+                Log.e(TAG, "这一段一帧都没落盘（时间戳对不上或写盘失败），目录保留：" + w.sessionDir)
+            }
+            Log.i(TAG, "结束录制  相机 ${w.framesWritten.get()} 帧 / IMU ${w.imuWritten.get()} 条"
+                + "  首帧=${w.firstFrameTsNs} 首IMU=${w.firstImuTsNs}")
+
+            if (isDestroyed) {
+                if (discard && !w.threadAlive) discardDir(w.sessionDir)
+                return@post
+            }
+            if (!discard) {
+                lastSessionDir = w.sessionDir
+            } else if (w.threadAlive) {
+                // writer 线程仍在运行，删除会与写入并发，因此保留目录。
+                Log.e(TAG, "writer 线程未退出，放弃删除：${w.sessionDir}")
+                lastSessionDir = w.sessionDir
+            } else {
+                discardDir(w.sessionDir)
+                lastSessionDir = null
+            }
+            render()
+        }
     }
 
     private fun confirmDiscard() {
@@ -478,11 +490,21 @@ class CaptureActivity : AppCompatActivity() {
         val tmp = File(parent, dir.name + ".deleting")
         if (!dir.renameTo(tmp)) {
             Log.e(TAG, "重命名失败，退而直接后台删：$dir")
-            ioExecutor.execute { dir.deleteRecursively() }
+            deleteAsync(dir)
             return
         }
-        ioExecutor.execute {
-            if (!tmp.deleteRecursively()) Log.e(TAG, "删除未完全成功：$tmp")
+        deleteAsync(tmp)
+    }
+
+    /** 删除放后台；executor 在页面销毁后会被关闭，此时退回临时线程。 */
+    private fun deleteAsync(dir: File) {
+        val task = Runnable {
+            if (!dir.deleteRecursively()) Log.e(TAG, "删除未完全成功：$dir")
+        }
+        try {
+            ioExecutor.execute(task)
+        } catch (_: Exception) {
+            Thread(task, "discard-delete").start()
         }
     }
 }

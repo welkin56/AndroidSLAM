@@ -239,6 +239,9 @@ class SessionWriter(val sessionDir: File) {
         // 写入元数据
         try {
             val elapsedS = (System.nanoTime() - startedAtNs) / 1e9
+            // 列表页不必每次遍历目录算大小：这里在落盘线程里统计一次（不含即将写的 meta.json 自身）。
+            var sizeBytes = 0L
+            sessionDir.walkTopDown().filter { it.isFile }.forEach { sizeBytes += it.length() }
             // 内参用 JSONObject 拼，避免手写引号出错。
             val c = calib
             val calibJson = if (c == null) "null" else org.json.JSONObject()
@@ -254,12 +257,14 @@ class SessionWriter(val sessionDir: File) {
                 {
                   "source": "$source",
                   "duration_s": $elapsedS,
+                  "size_bytes": $sizeBytes,
                   "forced": $forced,
                   "with_slam": $withSlam,
                   "first_frame_ts_ns": $firstFrameTsNs,
                   "first_imu_ts_ns": $firstImuTsNs,
                   "frames_written": ${framesWritten.get()},
                   "frames_dropped": ${framesDropped.get()},
+                  "frames_failed": ${framesFailed.get()},
                   "imu_written": ${imuWritten.get()},
                   "imu_dropped": ${imuDropped.get()},
                   "imu_max_pair_gap_ns": ${imuMaxPairGapNs.get()},
@@ -273,6 +278,24 @@ class SessionWriter(val sessionDir: File) {
         } catch (e: Exception) {
             Log.e(TAG, "写 meta.json 失败", e)
         }
+    }
+
+    /** 通知落盘线程收尾并在后台等它结束；[onClosed] 在等待线程上回调，不阻塞调用方。 */
+    fun stopAsync(onClosed: (() -> Unit)? = null) {
+        running = false
+        val t = thread
+        if (t == null) {
+            onClosed?.invoke()
+            return
+        }
+        Thread({
+            try {
+                t.join(5000)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            onClosed?.invoke()
+        }, "session-close").start()
     }
 
     fun stop() {

@@ -55,37 +55,25 @@ object RecordingStore {
         return File(root(ctx), id).takeIf { it.isDirectory }
     }
 
-    /** 删除一段录像。 */
+    /** 删除一段录像：先改名把目录移出列表，再在后台删除，不阻塞调用方。 */
     fun delete(ctx: Context, id: String): Boolean {
         val dir = find(ctx, id) ?: return false
-        return dir.deleteRecursively()
+        val parent = dir.parentFile ?: return false
+        var doomed = File(parent, dir.name + ".deleting")
+        if (doomed.exists()) doomed = File(parent, "${dir.name}.deleting.${System.currentTimeMillis()}")
+        if (!dir.renameTo(doomed)) {
+            // 同目录 rename 极少失败；退化为后台直接删原目录（列表下次刷新才消失）。
+            Log.w(TAG, "改名 .deleting 失败，改为后台直接删除：${dir.absolutePath}")
+            doomed = dir
+        }
+        Thread({
+            if (!doomed.deleteRecursively()) Log.w(TAG, "删除未完全成功：${doomed.absolutePath}")
+        }, "rec-delete").start()
+        return true
     }
 
     /** 是否还有地图目录里的 run json 引用这个 id（用于判断删除录像时会不会变成野引用）。 */
-    fun referencedBy(ctx: Context, id: String): Boolean {
-        val ext = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-        val maps = File(ext, "maps")
-        val mapsDirs = maps.listFiles { f -> f.isDirectory } ?: return false
-        val needle = "\"$id\""
-
-        for (m in mapsDirs) {
-            val files = ArrayList<File>()
-            m.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }?.forEach { d ->
-                d.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.let { files.addAll(it) }
-            }
-            File(m, "traj").listFiles { f -> f.isFile && f.name.endsWith(".json") }
-                ?.let { files.addAll(it) }
-            for (f in files) {
-                val text = try {
-                    f.readText()
-                } catch (_: Exception) {
-                    continue
-                }
-                if (text.contains(needle)) return true
-            }
-        }
-        return false
-    }
+    fun referencedBy(ctx: Context, id: String): Boolean = referencingMaps(ctx, id).isNotEmpty()
 
     /** 录像列表里一行所需的全部信息；字段缺失（老录像、坏 meta）时取 0/空。 */
     data class RecordingInfo(
@@ -96,6 +84,7 @@ object RecordingStore {
         val durationS: Double,
         val frames: Long,
         val framesDropped: Long,
+        val framesFailed: Long,
         val imu: Long,
         val imuDropped: Long,
         val imuGapOver5ms: Long,
@@ -108,7 +97,7 @@ object RecordingStore {
     fun list(ctx: Context): List<RecordingInfo> {
         val root = root(ctx)
         val dirs = root.listFiles { f ->
-            f.isDirectory && !f.name.endsWith(".deleting") && !f.name.startsWith(".")
+            f.isDirectory && !f.name.contains(".deleting") && !f.name.startsWith(".")
         } ?: return emptyList()
         return dirs.map { info(it) }.sortedByDescending { it.createdMs }
     }
@@ -128,12 +117,13 @@ object RecordingStore {
             durationS = meta?.optDouble("duration_s", 0.0) ?: 0.0,
             frames = meta?.optLong("frames_written", 0L) ?: 0L,
             framesDropped = meta?.optLong("frames_dropped", 0L) ?: 0L,
+            framesFailed = meta?.optLong("frames_failed", 0L) ?: 0L,
             imu = meta?.optLong("imu_written", 0L) ?: 0L,
             imuDropped = meta?.optLong("imu_dropped", 0L) ?: 0L,
             imuGapOver5ms = meta?.optLong("imu_gap_over_5ms", 0L) ?: 0L,
             imuMaxGapMs = (meta?.optLong("imu_max_pair_gap_ns", 0L) ?: 0L) / 1e6,
             forced = meta?.optBoolean("forced", false) ?: false,
-            sizeBytes = dirSize(dir),
+            sizeBytes = meta?.optLong("size_bytes", 0L)?.takeIf { it > 0L } ?: dirSizeCached(dir),
         )
     }
 
@@ -158,30 +148,18 @@ object RecordingStore {
 
     private fun dirSize(dir: File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
-    /** 引用这个录像的地图目录名（用于删除前提示）。 */
+    /** 老录像的 meta 没有 size_bytes，退回遍历目录；结果缓存，避免每次刷新都重扫。 */
+    private val sizeCache = HashMap<String, Long>()
+    private fun dirSizeCached(dir: File): Long = synchronized(sizeCache) {
+        sizeCache.getOrPut(dir.absolutePath) { dirSize(dir) }
+    }
+
+    /** 引用这个录像的地图目录名（用于删除前提示）。按 run json 的 recordings 数组判断，不靠文本包含。 */
     fun referencingMaps(ctx: Context, id: String): List<String> {
         val ext = ctx.getExternalFilesDir(null) ?: ctx.filesDir
         val maps = File(ext, "maps")
         val mapsDirs = maps.listFiles { f -> f.isDirectory } ?: return emptyList()
-        val needle = "\"$id\""
-        val out = ArrayList<String>()
-        for (m in mapsDirs) {
-            val files = ArrayList<File>()
-            m.listFiles { f -> f.isDirectory && f.name.startsWith("map-") }?.forEach { d ->
-                d.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.let { files.addAll(it) }
-            }
-            File(m, "traj").listFiles { f -> f.isFile && f.name.endsWith(".json") }
-                ?.let { files.addAll(it) }
-            val hit = files.any { f ->
-                try {
-                    f.readText().contains(needle)
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            if (hit) out.add(m.name)
-        }
-        return out
+        return mapsDirs.filter { mapRecordingIds(it).contains(id) }.map { it.name }
     }
 
     /** 列表 / 详情页展示用的来源标签。 */
@@ -287,9 +265,18 @@ object RecordingStore {
         root.mkdirs()
         var moved = 0
 
+        // 启动时清掉上次没删完的 .deleting 残留（本函数在后台线程运行）。
+        root.listFiles { f -> f.isDirectory && f.name.contains(".deleting") }?.forEach { d ->
+            if (!d.deleteRecursively()) Log.w(TAG, "清理残留删除目录失败：${d.absolutePath}")
+        }
+        File(ext, LEGACY_SESSIONS).listFiles { f -> f.isDirectory && f.name.contains(".deleting") }
+            ?.forEach { d ->
+                if (!d.deleteRecursively()) Log.w(TAG, "清理残留删除目录失败：${d.absolutePath}")
+            }
+
         // ① 录制页的旧录像。
         val sessions = File(ext, LEGACY_SESSIONS).listFiles { f ->
-            f.isDirectory && f.name.startsWith("session_") && !f.name.endsWith(".deleting")
+            f.isDirectory && f.name.startsWith("session_") && !f.name.contains(".deleting")
         }.orEmpty()
         for (src in sessions) {
             if (src.listFiles().isNullOrEmpty()) {

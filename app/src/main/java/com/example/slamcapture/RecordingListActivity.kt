@@ -240,6 +240,7 @@ class RecordingListActivity : AppCompatActivity() {
             val warnTv = v.findViewById<TextView>(R.id.tvRecWarn)
             val warns = ArrayList<String>()
             if (info.framesDropped > 0) warns.add("掉帧 ${info.framesDropped}")
+            if (info.framesFailed > 0) warns.add("编码失败 ${info.framesFailed}")
             if (info.imuDropped > 0) warns.add("IMU 丢 ${info.imuDropped}")
             if (info.imuGapOver5ms > 0) {
                 warns.add(
@@ -330,7 +331,7 @@ class RecordingListActivity : AppCompatActivity() {
             Toast.makeText(this, "没有可用于分享的应用；文件在 ${zip.absolutePath}", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             Log.e(TAG, "分享失败", e)
-            Toast.makeText(this, "分享失败：${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "分享失败：${e.message}\n文件在 ${zip.absolutePath}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -352,7 +353,7 @@ class RecordingListActivity : AppCompatActivity() {
             .setMessage(msg)
             .setPositiveButton("删除") { _, _ ->
                 val ok = RecordingStore.delete(this, info.id)
-                Log.i(TAG, "删除录像 ${info.id}：${if (ok) "成功" else "失败"}（引用地图 ${refs.size} 张）")
+                Log.i(TAG, "删除录像 ${info.id}：${if (ok) "已转入后台删除" else "目录不存在"}（引用地图 ${refs.size} 张）")
                 if (!ok) Toast.makeText(this, "删除失败，详情见日志", Toast.LENGTH_LONG).show()
                 reload()
             }

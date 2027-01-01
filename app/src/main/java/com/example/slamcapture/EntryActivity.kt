@@ -204,23 +204,31 @@ class EntryActivity : AppCompatActivity() {
      */
     private fun askDeleteMap(osa: File) {
         val dir = osa.parentFile ?: return
+        val title = mapTitle(osa)
         val others = (dir.listFiles { f -> f.isFile && f.name.endsWith(EXT) }?.size ?: 1) - 1
-        val msg = buildString {
-            append(mapTitle(osa)).append("\n\n").append(dir.absolutePath).append("\n\n")
-            append(summarize(dir))
-            if (others > 0) append("\n\n目录里另外 $others 份地图也会一起删掉。")
-            append("\n\n删除后不可恢复。")
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("删除地图？")
-            .setMessage(msg)
-            .setPositiveButton("删除") { _, _ ->
-                Log.i(TAG, "删除地图目录：${dir.absolutePath}")
-                if (deleteRecursively(dir)) refreshMapList()
-                else Toast.makeText(this, "删除失败，详情见日志", Toast.LENGTH_LONG).show()
+        // 统计目录大小要遍历整个地图目录，放后台算完再弹确认框。
+        Thread({
+            val summary = summarize(dir)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val msg = buildString {
+                    append(title).append("\n\n").append(dir.absolutePath).append("\n\n")
+                    append(summary)
+                    if (others > 0) append("\n\n目录里另外 $others 份地图也会一起删掉。")
+                    append("\n\n删除后不可恢复。")
+                }
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("删除地图？")
+                    .setMessage(msg)
+                    .setPositiveButton("删除") { _, _ ->
+                        Log.i(TAG, "删除地图目录：${dir.absolutePath}")
+                        if (deleteRecursively(dir)) refreshMapList()
+                        else Toast.makeText(this, "删除失败，详情见日志", Toast.LENGTH_LONG).show()
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
             }
-            .setNegativeButton("取消", null)
-            .show()
+        }, "map-summarize").start()
     }
 
     /** 目录内容的粗统计：地图份数、轨迹条数、录像文件数与总大小。 */

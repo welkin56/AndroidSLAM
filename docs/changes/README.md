@@ -7,6 +7,20 @@ git 记的是「结果」，这里记的是「为什么」，以及**考虑过�
 
 ---
 
+## 2027-01
+
+- [2027-01-01 代码审查 #7 五小项清理](2027-01-01-review-fix-7.md)
+  —— 录制启动失败删空目录；meta 补 `frames_failed` 并在列表/详情显示；FileProvider 增加内部
+  `share/` 路径；录像引用改为解析 `recordings` 数组；删除地图统计与历史轨迹读取移出主线程。
+  **编译通过并装机，真机最小检查通过**。
+- [2027-01-01 代码审查问题修复（#1~#6）](2027-01-01-review-fixes-1-6.md)
+  —— meta 记 `size_bytes`（老录像缓存兜底）；删除录像 rename `.deleting` + 后台删并在启动清理；
+  查看器解码改为只保留最新一帧；另存后同步 `mapFile`/intent/InstanceState；`SessionWriter`
+  新增 `stopAsync`，剪掉两处主线程 join；标定与地图内参改 tmp+fsync+rename 原子写。
+  **真机最小路径验证通过（#6 未单独测）**。
+
+---
+
 ## 2026-12
 
 - [2026-12-31 录像查看器（阶段 3）：逐帧 / 1× 播放 / 元数据](2026-12-31-recording-viewer.md)

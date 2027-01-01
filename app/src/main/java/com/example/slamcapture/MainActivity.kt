@@ -58,6 +58,9 @@ class MainActivity : AppCompatActivity() {
         /** 入口页选中的已保存地图绝对路径；没有该 extra 表示新建地图。 */
         const val EXTRA_MAP_FILE = "map_file"
 
+        /** 另存为会改 mapFile，重建 Activity 时用这个状态键盖过旧的 intent extra。 */
+        private const val STATE_MAP_FILE = "state_map_file"
+
         private const val VOCAB_NAME = "ORBvoc.txt"
         private const val SETTINGS_NAME = "phone.yaml"
 
@@ -424,14 +427,14 @@ class MainActivity : AppCompatActivity() {
     /** nativeDisplayTransforms 的缓冲，每条 9 个 float。 */
     private val histTfBuf = FloatArray(9 * kDisplayTfMax)
 
-    /** 读取单条轨迹的缓冲，3 × kHistoryMaxPts。 */
-    private val histPtsBuf = FloatArray(3 * kHistoryMaxPts)
-
     /** 当前图中存在的全部轨迹，包括隐藏的。 */
     private var histEntries: List<TraceEntry> = emptyList()
 
     /** 上次重建的上下文；未变化时不访问磁盘。 */
     private var histCtx = ""
+
+    /** 每次重建递增；后台读完回来时代号不一致就丢弃。 */
+    private var histGen = 0
 
     /** 下次需要重建的标记。 */
     private var histDirty = true
@@ -712,7 +715,8 @@ class MainActivity : AppCompatActivity() {
         // 叠加层随画面帧更新，不随 ticker 更新。
         preview.overlaySupplier = { if (swMeasure.isChecked) buildOverlay() else null }
 
-        mapFile = intent.getStringExtra(EXTRA_MAP_FILE)
+        mapFile = savedInstanceState?.getString(STATE_MAP_FILE)
+            ?: intent.getStringExtra(EXTRA_MAP_FILE)
         Log.i(TAG, "地图来源：" + (mapFile ?: "新建地图"))
         // 载入地图时，会话目录取 .osa 的父目录，这样未启动 SLAM 也能管理历史轨迹。
         mapFile?.let { f ->
@@ -742,6 +746,11 @@ class MainActivity : AppCompatActivity() {
         if (slamState == SLAM_LOADING || atlasSwitch) uiQueueTicker()
 
         render()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        mapFile?.let { outState.putString(STATE_MAP_FILE, it) }
     }
 
     override fun onStop() {
@@ -1200,9 +1209,12 @@ class MainActivity : AppCompatActivity() {
         imu?.detach()
         val w = writer
         writer = null
-        w?.stop()
+        // 收尾要等落盘线程排空队列，放后台等；界面立即恢复。
         if (w != null) {
-            Log.i(TAG, "停止录制  相机 ${w.framesWritten.get()} 帧 / IMU ${w.imuWritten.get()} 条")
+            val ww = w
+            ww.stopAsync {
+                Log.i(TAG, "停止录制  相机 ${ww.framesWritten.get()} 帧 / IMU ${ww.imuWritten.get()} 条")
+            }
         }
         render()
     }
@@ -1862,22 +1874,34 @@ class MainActivity : AppCompatActivity() {
 
         if (!swHistory.isChecked || mapWrap.visibility != View.VISIBLE) {
             histShown = 0
+            histGen++
             mapView.clearHistory()
             return
         }
 
-        val traces = ArrayList<FloatArray>()
-        for (e in histEntries) {
-            if (e.file.absolutePath in histHidden) continue
-            val n = SlamBridge.nativeReadTrajFile(
-                e.file.absolutePath,
-                e.tf[1], e.tf[2], e.tf[3], e.tf[4], e.tf[5], e.tf[6], e.tf[7], e.tf[8],
-                histPtsBuf)
-            if (n > 0) traces += histPtsBuf.copyOf(n * 3)
-        }
-        // 单点轨迹无法绘制（MapView 至少需要 2 点），不计入提示判据。
-        histShown = traces.count { it.size >= 6 }
-        mapView.setHistory(traces)
+        // 读文件 + 变换放后台：历史轨迹可能很多条、文件很长，别卡主线程。
+        // 每次重建递增代号，回来时代号不一致就丢弃旧结果。
+        val gen = ++histGen
+        val todo = histEntries.filter { it.file.absolutePath !in histHidden }
+        Thread({
+            val traces = ArrayList<FloatArray>()
+            val buf = FloatArray(3 * kHistoryMaxPts)
+            for (e in todo) {
+                val n = SlamBridge.nativeReadTrajFile(
+                    e.file.absolutePath,
+                    e.tf[1], e.tf[2], e.tf[3], e.tf[4], e.tf[5], e.tf[6], e.tf[7], e.tf[8],
+                    buf)
+                if (n > 0) traces += buf.copyOf(n * 3)
+            }
+            // 单点轨迹无法绘制（MapView 至少需要 2 点），不计入提示判据。
+            val shown = traces.count { it.size >= 6 }
+            uiHandler.post {
+                if (gen != histGen || isFinishing || isDestroyed) return@post
+                histShown = shown
+                mapView.setHistory(traces)
+                refreshMap()
+            }
+        }, "hist-read").start()
     }
 
     /** 管理当前图的已归档轨迹：显示、隐藏、删除。 */
@@ -2738,6 +2762,9 @@ class MainActivity : AppCompatActivity() {
         val base = File(TrajectoryStore.trajDir(dst), oldBase.name)
         sessionDir = dst
         curTrajBase = base
+        // 另存后当前地图就是新的 .osa；不改的话内参来源、地图标签和进程恢复都还指着旧图。
+        mapFile = File(dst, dst.name + ".osa").absolutePath
+        intent.putExtra(EXTRA_MAP_FILE, mapFile)
         copyError = null
         Log.i(TAG, "另存为新图：${dst.absolutePath}")
         startMapSave(File(dst, dst.name).absolutePath)
