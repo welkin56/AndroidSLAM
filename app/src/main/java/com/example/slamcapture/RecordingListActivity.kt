@@ -331,7 +331,7 @@ class RecordingListActivity : AppCompatActivity() {
             Toast.makeText(this, "没有可用于分享的应用；文件在 ${zip.absolutePath}", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             Log.e(TAG, "分享失败", e)
-            Toast.makeText(this, "分享失败：${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "分享失败：${e.message}\n文件在 ${zip.absolutePath}", Toast.LENGTH_LONG).show()
         }
     }
 

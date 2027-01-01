@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FileProvider 只暴露 share/ 一个目录：标定板 PNG 和录像导出的 zip 放这儿。 -->
+<!-- FileProvider 只暴露 share/ 一个目录：标定板 PNG 和录像导出的 zip 放这儿。
+     外部存储不可用时 share 会落到内部 filesDir，这条兜底路径保证照样能分享。 -->
 <paths>
     <external-files-path name="share" path="share/" />
+    <files-path name="share_internal" path="share/" />
 </paths>
